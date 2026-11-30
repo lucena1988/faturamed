@@ -19,6 +19,10 @@
 }
 
 /* Compact Floating Button with Hover Expansion */
+.hd-fab[hidden] {
+  display: none;
+}
+
 .hd-fab {
   position: fixed;
   right: 24px;
