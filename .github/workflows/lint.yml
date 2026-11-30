@@ -1,0 +1,49 @@
+name: Lint
+
+# Valida os proprios workflows e o Dockerfile antes de quebrarem a pipeline.
+on:
+  pull_request:
+    paths:
+      - '.github/**'
+      - 'Dockerfile'
+  push:
+    branches: [main, develop]
+    paths:
+      - '.github/**'
+      - 'Dockerfile'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lint-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  workflows:
+    name: Workflows (actionlint)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Obter codigo
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Validar workflows
+        run: docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.7 -color
+
+  dockerfile:
+    name: Dockerfile (hadolint)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Obter codigo
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      # Falha so em erros; avisos (ex.: versao fixa de pacotes apt) aparecem no log sem barrar a PR.
+      - name: Validar Dockerfile
+        run: docker run --rm -i hadolint/hadolint:v2.12.0 hadolint --failure-threshold error - < Dockerfile

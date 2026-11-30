@@ -1,0 +1,80 @@
+name: Rollback
+
+# Volta um ambiente para um commit anterior que ja passou pela CI (use o SHA de um Deploy bem-sucedido).
+# Producao exige a mesma aprovacao do environment "producao" usada no Deploy.
+on:
+  workflow_dispatch:
+    inputs:
+      ambiente:
+        description: Ambiente de destino
+        type: choice
+        options: [homologacao, producao]
+        default: homologacao
+      ref:
+        description: Commit (SHA completo) ou tag para restaurar
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-${{ github.event.inputs.ambiente }}
+  cancel-in-progress: false
+
+jobs:
+  rollback:
+    name: Rollback (${{ github.event.inputs.ambiente }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment:
+      name: ${{ github.event.inputs.ambiente }}
+      url: ${{ vars.APP_URL }}
+    steps:
+      - name: Obter o commit a restaurar
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.inputs.ref }}
+          persist-credentials: false
+
+      - name: Preparar Node
+        uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+
+      - name: Instalar Railway CLI
+        run: npm install --global @railway/cli
+
+      - name: Publicar no Railway
+        env:
+          RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+          SERVICO: ${{ vars.RAILWAY_SERVICE }}
+        run: railway up --service "$SERVICO" --ci
+
+      - name: Verificar saude da aplicacao
+        env:
+          APP_URL: ${{ vars.APP_URL }}
+        run: |
+          for _ in $(seq 1 30); do
+            if curl -fsS "$APP_URL/api/health"; then
+              echo
+              echo "Aplicacao respondendo em $APP_URL"
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "::error::$APP_URL/api/health nao respondeu em 5 minutos"
+          exit 1
+
+      - name: Resumo
+        if: always()
+        env:
+          AMBIENTE: ${{ github.event.inputs.ambiente }}
+          REF: ${{ github.event.inputs.ref }}
+          APP_URL: ${{ vars.APP_URL }}
+        run: |
+          {
+            echo "## Rollback em $AMBIENTE"
+            echo "- Commit restaurado: \`$REF\`"
+            echo "- URL: $APP_URL"
+          } >> "$GITHUB_STEP_SUMMARY"
