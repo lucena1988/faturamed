@@ -16,7 +16,7 @@ COPY src ./src
 RUN mvn package -DskipTests \
     || (echo "Nova tentativa em 60s" && sleep 60 && mvn package -DskipTests)
 
-FROM eclipse-temurin:21-jre
+FROM eclipse-temurin:25-jre
 # OCR local das folhas de producao (Tesseract + idioma portugues)
 RUN apt-get update && apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-por && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
