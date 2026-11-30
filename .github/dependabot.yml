@@ -13,6 +13,11 @@ updates:
     groups:
       spring-boot:
         patterns: ["org.springframework.boot*", "org.springframework*"]
+    ignore:
+      # POI 6 mudou a assinatura de SheetContentsHandler.cell (XSSFComment -> Comment) e quebra LeitorPlanilhaVisitas.
+      # Migrar so de forma deliberada, com a regressao das planilhas do hospital. Correcoes 5.x continuam chegando.
+      - dependency-name: "org.apache.poi:*"
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: github-actions
     directory: /
@@ -34,6 +39,11 @@ updates:
       day: monday
     commit-message:
       prefix: "chore(docker)"
+    ignore:
+      # O projeto compila e testa em Java 21 (pom.xml e CI). Trocar a versao do Java nas imagens e uma decisao,
+      # nao uma atualizacao automatica: mude o Dockerfile, o pom.xml e o CI juntos.
+      - dependency-name: "eclipse-temurin"
+      - dependency-name: "maven"
 
   - package-ecosystem: pip
     directory: /
