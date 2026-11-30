@@ -29,6 +29,9 @@ Depois do deploy, a pipeline consulta `APP_URL/api/health` por ate 5 minutos.
      ADMIN_INITIAL_EMAIL=admin@seudominio.com.br
      ADMIN_INITIAL_PASSWORD=<senha forte, minimo 12 caracteres>
      ```
+   - So no ambiente `homologacao`, acrescente `APP_AMBIENTE=HML`: as telas mostram uma faixa
+     listrada no topo, um selo "Ambiente de Homologacao" e o prefixo `[HML]` no titulo da aba,
+     sem mudar as cores do sistema. Em producao deixe a variavel ausente (ou `PRD`).
    - **Settings > Networking > Generate Domain** (porta 8080). Anote a URL.
    - **Settings > Tokens** do projeto: gere um **Project Token** para esse ambiente.
      O token so funciona no ambiente em que foi criado.
