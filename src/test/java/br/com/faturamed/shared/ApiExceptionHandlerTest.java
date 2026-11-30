@@ -31,6 +31,13 @@ class ApiExceptionHandlerTest {
 
     @Test
     void healthDizQueEstaNoAr() {
-        assertThat(new HealthController().health()).containsEntry("status", "UP").containsEntry("service", "faturamed").containsKey("checkedAt");
+        assertThat(new HealthController("").health()).containsEntry("status", "UP").containsEntry("service", "faturamed")
+                .containsEntry("ambiente", "").containsKey("checkedAt");
+    }
+
+    @Test
+    void healthInformaOAmbienteNormalizado() {
+        assertThat(new HealthController(" hml ").health()).containsEntry("ambiente", "HML");
+        assertThat(new HealthController(null).health()).containsEntry("ambiente", "");
     }
 }

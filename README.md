@@ -69,6 +69,9 @@ docker compose up -d --build
 ```
 
 A aplicacao web estara disponivel em `http://localhost:8080`.
+As telas mostram uma faixa azul e o selo "Ambiente Local" (`APP_AMBIENTE=LOCAL`, padrao do
+`docker-compose.yml`). A homologacao usa `APP_AMBIENTE=HML` (amarelo) e a producao nao exibe nada.
+Rodando sem Docker (`mvn spring-boot:run`), defina `APP_AMBIENTE=LOCAL` para ver o selo.
 Para suporte e chamados, abra `http://localhost:8080/chamados.html`.
 
 Para encerrar os servicos:

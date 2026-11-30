@@ -28,3 +28,60 @@
   });
   window.addEventListener('storage', event => { if (event.key === key) apply(event.newValue); });
 })();
+
+/* Identificacao do ambiente (APP_AMBIENTE, informado em /api/health): HML na homologacao, LOCAL no docker compose.
+   Fora de producao desenha uma faixa listrada no topo e um selo no canto, por cima da tela,
+   sem alterar as cores do sistema. Em producao (vazio, PRD) nao desenha nada. */
+(function () {
+  const chave = 'faturamed-ambiente';
+  const producao = ['', 'PRD', 'PROD', 'PRODUCAO', 'PRODUCTION'];
+  const nomes = { HML: 'Ambiente de Homologação', HOMOLOGACAO: 'Ambiente de Homologação', DEV: 'Ambiente de Desenvolvimento', LOCAL: 'Ambiente Local' };
+  // Cor de cada ambiente: HML amarelo, LOCAL azul, DEV lilas; outros codigos usam o amarelo.
+  const css = `
+    .ambiente-faixa,.ambiente-selo{--ambiente-cor:#f59e0b}
+    html[data-ambiente="local"] .ambiente-faixa,html[data-ambiente="local"] .ambiente-selo{--ambiente-cor:#38bdf8}
+    html[data-ambiente="dev"] .ambiente-faixa,html[data-ambiente="dev"] .ambiente-selo{--ambiente-cor:#a78bfa}
+    .ambiente-faixa{position:fixed;top:0;left:0;right:0;height:5px;z-index:2147483646;pointer-events:none;
+      background:repeating-linear-gradient(-45deg,var(--ambiente-cor) 0 12px,#1f2937 12px 24px)}
+    .ambiente-selo{position:fixed;left:12px;bottom:12px;z-index:2147483646;pointer-events:none;
+      padding:4px 12px;border-radius:999px;background:var(--ambiente-cor);color:#1f2937;box-shadow:0 2px 8px rgba(0,0,0,.25);
+      font:700 12px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif;letter-spacing:.06em;text-transform:uppercase}
+    @media print{.ambiente-faixa,.ambiente-selo{display:none}}`;
+
+  function quandoPronto(fn) {
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', fn, { once: true });
+    else fn();
+  }
+
+  function mostrar(valor) {
+    const codigo = String(valor || '').trim().toUpperCase();
+    if (producao.includes(codigo) || document.querySelector('.ambiente-selo')) return;
+    const nome = nomes[codigo] || 'Ambiente ' + codigo;
+    document.documentElement.dataset.ambiente = codigo.toLowerCase();
+    if (!document.title.startsWith('[' + codigo + ']')) document.title = '[' + codigo + '] ' + document.title;
+    const estilo = document.createElement('style');
+    estilo.textContent = css;
+    const faixa = document.createElement('div');
+    faixa.className = 'ambiente-faixa';
+    faixa.setAttribute('aria-hidden', 'true');
+    const selo = document.createElement('div');
+    selo.className = 'ambiente-selo';
+    selo.setAttribute('role', 'note');
+    selo.textContent = nome;
+    document.head.append(estilo);
+    document.body.append(faixa, selo);
+  }
+
+  let salvo = null;
+  try { salvo = sessionStorage.getItem(chave); } catch (_) {}
+  if (salvo !== null) { quandoPronto(() => mostrar(salvo)); return; }
+  fetch('/api/health', { credentials: 'same-origin', headers: { Accept: 'application/json' } })
+    .then(resposta => resposta.ok ? resposta.json() : null)
+    .then(dados => {
+      if (!dados) return;
+      const ambiente = String(dados.ambiente || '');
+      try { sessionStorage.setItem(chave, ambiente); } catch (_) {}
+      quandoPronto(() => mostrar(ambiente));
+    })
+    .catch(() => {});
+})();
