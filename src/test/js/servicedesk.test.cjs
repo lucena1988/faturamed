@@ -23,7 +23,7 @@ class Element {
 const walk = node => [node, ...node.children.flatMap(walk)];
 const flush = async () => { for (let i=0; i<8; i++) await new Promise(resolve => setImmediate(resolve)); };
 
-async function carregar({perfil='OPERADOR', fail=false, avisos=[], detalheFalha=false, login=false}={}) {
+async function carregar({perfil='OPERADOR', fail=false, avisos=[], detalheFalha=false, login=false, semFab=false}={}) {
   const body = new Element('body'), calls = [];
   let pendentes = [...avisos];
   const detalhe = {chamado: {id: 7, protocolo:'CH-QA-7', tipoNome:'Erro', titulo:'QA', descricao:'QA',
@@ -50,8 +50,10 @@ async function carregar({perfil='OPERADOR', fail=false, avisos=[], detalheFalha=
     throw new Error('Requisicao inesperada: '+url);
   }};
   const location = {pathname: login ? '/login.html' : '/', hash:'#dashboard'};
-  const document = {body, hidden:false, getElementById:id=>walk(body).find(e=>e.id===id), createElement:tag=>new Element(tag)};
-  const context = {document, location, FaturamedAuth:auth, FormData, console, setInterval() {},
+  const eventos = [];
+  const document = {body, hidden:false, getElementById:id=>walk(body).find(e=>e.id===id), createElement:tag=>new Element(tag),
+    currentScript: semFab ? {hasAttribute:nome=>nome==='data-sem-fab'} : null, dispatchEvent:evento=>eventos.push(evento)};
+  const context = {document, location, FaturamedAuth:auth, FormData, CustomEvent, console, setInterval() {},
     // Executa atrasos na proxima volta do event loop, aguardada por flush().
     setTimeout(callback, delay, ...args) { return setImmediate(callback, ...args); },
     clearTimeout: clearImmediate,
@@ -59,7 +61,7 @@ async function carregar({perfil='OPERADOR', fail=false, avisos=[], detalheFalha=
   vm.runInNewContext(readFileSync(path.join(__dirname,'../../main/resources/static/chamados-widget.js'),'utf8'),context);
   await flush();
   const find = predicate => {const result=walk(body).find(predicate); assert.ok(result,'Elemento esperado ausente'); return result;};
-  return {body,calls,location,find,all:()=>walk(body)};
+  return {body,calls,location,find,eventos,context,all:()=>walk(body)};
 }
 
 test('Service Desk: categoria vazia e prazo somente apos escolha; origem nao editavel', async()=>{
@@ -143,4 +145,27 @@ test('Service Desk: widget nao aparece no login',async()=>{
   const ui=await carregar({login:true});
   assert.equal(ui.body.children.length,0);
   assert.equal(ui.calls.length,0);
+});
+
+test('Service Desk: tela de chamados abre o formulario pelo proprio botao, sem botao flutuante',async()=>{
+  const ui=await carregar({semFab:true});
+  assert.equal(ui.find(e=>e.id==='hd-fab-button').hidden,true);
+  const dialog=ui.find(e=>e.tag==='dialog');
+  assert.notEqual(dialog.open,true);
+  await ui.context.FaturamedChamadosWidget.abrirNovo();
+  assert.equal(dialog.open,true);
+  assert.equal(ui.find(e=>e.tag==='section' && e.children.some(c=>c.tag==='form')).hidden,false);
+  ui.find(e=>e.name==='tipoCodigo').value='ERRO';
+  ui.find(e=>e.name==='titulo').value='Pelo botao da tela';
+  ui.find(e=>e.name==='descricao').value='QA';
+  await ui.find(e=>e.tag==='form').dispatch('submit'); await flush();
+  assert.ok(ui.calls.some(c=>c.url==='/api/chamados' && c.method==='POST'));
+  assert.equal(ui.eventos.length,1);
+  assert.equal(ui.eventos[0].type,'faturamed:chamado-criado');
+  assert.equal(ui.eventos[0].detail.protocolo,'CH-QA-7');
+});
+
+test('Service Desk: fora da tela de chamados o botao flutuante continua visivel',async()=>{
+  const ui=await carregar();
+  assert.equal(ui.find(e=>e.id==='hd-fab-button').hidden,false);
 });

@@ -808,10 +808,11 @@ if (c.bloqueado) top.append(el('span', 'sd-pill sd-pill-block', '⛔ Status: Blo
     });
   });
 
+  // O formulario de novo chamado e o do widget do Service Desk, carregado nesta pagina sem o botao flutuante.
   document.querySelector('#btn-novo-chamado').addEventListener('click', () => {
-    const fab = document.querySelector('#hd-fab-button');
-    if (fab) fab.click();
+    window.FaturamedChamadosWidget?.abrirNovo();
   });
+  document.addEventListener('faturamed:chamado-criado', () => carregarChamados().catch(() => {}));
 
   document.querySelector('#btn-config-sla').addEventListener('click', () => {
     if (!tecnico()) return;
