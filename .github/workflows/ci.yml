@@ -67,6 +67,37 @@ jobs:
       - name: Compilar e testar
         run: mvn -B verify
 
+      # O build ja falha se a cobertura ficar abaixo do minimo do pom.xml (55% no projeto, 80% por pacote com banco).
+      # Aqui o numero fica visivel em toda execucao, com os pacotes mais descobertos primeiro.
+      - name: Resumo de cobertura
+        if: always()
+        run: |
+          csv=target/site/jacoco/jacoco.csv
+          if [ ! -f "$csv" ]; then
+            echo "Relatorio JaCoCo nao gerado." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          awk -F, 'NR>1 { pm[$2]+=$8; pc[$2]+=$9; tm+=$8; tc+=$9 }
+            END {
+              for (p in pm) { t=pm[p]+pc[p]; if (t>0) printf "%.4f|%s|%d|%.1f%%\n", pc[p]/t, p, t, 100*pc[p]/t }
+              printf "TOTAL|%.1f|%d|%d\n", 100*tc/(tm+tc), tc, tm+tc
+            }' "$csv" > "$RUNNER_TEMP/cobertura.txt"
+          {
+            awk -F'|' '$1=="TOTAL" { printf "## Cobertura de linhas (JaCoCo)\n\n**Projeto: %s%%** (%s de %s linhas)\n\n", $2, $3, $4 }' "$RUNNER_TEMP/cobertura.txt"
+            echo '| Pacote | Linhas | Cobertura |'
+            echo '|---|---:|---:|'
+            grep -v '^TOTAL' "$RUNNER_TEMP/cobertura.txt" | sort -t'|' -k1,1n | awk -F'|' '{ printf "| %s | %s | %s |\n", $2, $3, $4 }'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Publicar relatorio de cobertura
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: cobertura-${{ github.run_id }}
+          path: target/site/jacoco/
+          retention-days: 14
+          if-no-files-found: ignore
+
       - name: Anotar testes na PR
         if: always()
         uses: mikepenz/action-junit-report@v5

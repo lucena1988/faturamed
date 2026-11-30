@@ -97,6 +97,17 @@ jobs:
           echo "::error::$APP_URL/api/health nao respondeu em 5 minutos"
           exit 1
 
+      - name: Orientar rollback
+        if: failure()
+        env:
+          AMBIENTE: ${{ needs.destino.outputs.ambiente }}
+        run: |
+          {
+            echo "## Deploy falhou em $AMBIENTE"
+            echo "Para voltar ao ultimo commit bom, rode o workflow **Rollback** (Actions > Rollback > Run workflow),"
+            echo "escolha **$AMBIENTE** e informe o SHA de um Deploy anterior que deu certo."
+          } >> "$GITHUB_STEP_SUMMARY"
+
       - name: Resumo
         if: always()
         env:

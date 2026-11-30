@@ -1,5 +1,7 @@
 (() => {
   if (document.getElementById('hd-fab-button') || location.pathname === '/login.html') return;
+  // data-sem-fab: a pagina abre o formulario pelo proprio botao (FaturamedChamadosWidget.abrirNovo), sem o botao flutuante
+  const semFab = Boolean(document.currentScript?.hasAttribute('data-sem-fab'));
   const el = (tag, className, text) => {
     const node = document.createElement(tag);
     if (className) node.className = className;
@@ -94,6 +96,7 @@
   const fabBadge = el('span', 'hd-fab-badge');
   fabBadge.hidden = true;
   fab.append(fabIcon, fabLabel, fabBadge);
+  fab.hidden = semFab;
   document.body.append(fab);
 
   const dialog = el('dialog');
@@ -278,6 +281,9 @@
           body: fd
         });
         showFeedback(`Chamado registrado com sucesso! Protocolo: ${resp.chamado.protocolo}`);
+        if (typeof CustomEvent === 'function') {
+          document.dispatchEvent(new CustomEvent('faturamed:chamado-criado', { detail: resp.chamado }));
+        }
         form.reset();
         selectedFiles.textContent = '';
         updatePreview();
@@ -650,6 +656,14 @@
     dialog.showModal();
     await carregarResumoELista();
   });
+
+  globalThis.FaturamedChamadosWidget = {
+    async abrirNovo() {
+      switchTab('novo');
+      if (!dialog.open) dialog.showModal();
+      await carregarResumoELista();
+    }
+  };
 
   btnClose.addEventListener('click', () => {
     dialog.close();
