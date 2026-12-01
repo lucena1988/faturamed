@@ -57,5 +57,6 @@ enquanto voce for o unico mantenedor.
 
 ## Voltar uma versao
 
-No Railway, abra o servico, **Deployments**, escolha um deploy anterior e use
-**Redeploy**. Ou rode **Run workflow** a partir de um commit anterior.
+Use **Actions > Rollback > Run workflow** (passo a passo em [rollback.md](rollback.md)).
+Alternativa rapida: no Railway, abra o servico, **Deployments**, escolha um deploy anterior e use
+**Redeploy**.
