@@ -56,13 +56,27 @@ jobs:
             Dockerfile
 
       # Baixa tudo o que a imagem Docker tambem precisa (plugins e dependencias extras) para ficar no cache do Maven.
-      # O Maven Central limita (HTTP 429) os IPs compartilhados dos runners, entao tenta de novo em 429/503.
+      # O Maven Central limita (HTTP 429) os IPs compartilhados dos runners. As propriedades do resolver nem sempre
+      # valem (o log mostrava os padroes), entao o passo inteiro tambem e repetido com pausa crescente, como no Dockerfile.
+      # Se todas as tentativas falharem, o job falha; reexecutar mais tarde costuma resolver.
       - name: Baixar dependencias do Maven
         env:
           MAVEN_ARGS: >-
             -B -Daether.connector.http.retryHandler.count=8 -Daether.connector.http.retryHandler.interval=10000
             -Daether.connector.http.retryHandler.serviceUnavailable=429,503 -Daether.connector.basic.threads=2
-        run: mvn dependency:go-offline
+        run: |
+          for tentativa in 1 2 3; do
+            if mvn dependency:go-offline; then
+              exit 0
+            fi
+            if [ "$tentativa" -lt 3 ]; then
+              pausa=$((tentativa * 60))
+              echo "::warning::Download das dependencias falhou (tentativa $tentativa de 3). Nova tentativa em ${pausa}s"
+              sleep "$pausa"
+            fi
+          done
+          echo "::error::Nao foi possivel baixar as dependencias do Maven depois de 3 tentativas"
+          exit 1
 
       - name: Compilar e testar
         run: mvn -B verify
