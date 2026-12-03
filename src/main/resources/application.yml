@@ -36,6 +36,11 @@ spring:
 
 server:
   port: ${SERVER_PORT:8080}
+  # Relatorios grandes devolvem dezenas de MB de JSON; comprimidos ficam uma fracao disso na rede.
+  compression:
+    enabled: true
+    mime-types: application/json
+    min-response-size: 8KB
   forward-headers-strategy: framework
   servlet:
     session:

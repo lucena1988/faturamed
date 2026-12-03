@@ -16,6 +16,8 @@ import org.springframework.web.multipart.MultipartFile;
 
 @Component
 public class LeitorPlanilhaVisitas {
+    /** Indice maximo de linha por aba; protege a memoria, pois a planilha inteira e carregada. */
+    static final int LIMITE_LINHAS = 50_000;
     public record Linha(int numero, Map<String, String> campos) {
         public String campo(String nome) { return campos.getOrDefault(normalizar(nome), ""); }
     }
@@ -77,7 +79,7 @@ public class LeitorPlanilhaVisitas {
         List<Aba> abas = new ArrayList<>();
         try (Workbook workbook = WorkbookFactory.create(input)) {
             for (Sheet sheet : workbook) {
-                if (sheet.getLastRowNum() > 20000) throw new IllegalArgumentException("Limite de 20000 linhas por aba");
+                if (sheet.getLastRowNum() > LIMITE_LINHAS) throw new IllegalArgumentException("Limite de " + LIMITE_LINHAS + " linhas por aba");
                 List<Map<Integer, String>> linhas = new ArrayList<>();
                 for (int i = 0; i <= sheet.getLastRowNum(); i++) {
                     Map<Integer, String> valores = new LinkedHashMap<>();
@@ -124,7 +126,7 @@ public class LeitorPlanilhaVisitas {
                     var handler = new XSSFSheetXMLHandler.SheetContentsHandler() {
                         private Map<Integer, String> atual;
                         public void startRow(int rowNum) {
-                            if (rowNum > 20000) throw new IllegalArgumentException("Limite de 20000 linhas por aba");
+                            if (rowNum > LIMITE_LINHAS) throw new IllegalArgumentException("Limite de " + LIMITE_LINHAS + " linhas por aba");
                             while (linhas.size() <= rowNum) linhas.add(new LinkedHashMap<>());
                             atual = linhas.get(rowNum);
                         }

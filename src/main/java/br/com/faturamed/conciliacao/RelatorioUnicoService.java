@@ -62,7 +62,7 @@ public class RelatorioUnicoService {
                 """,hospitalId,medicoId,competencia);
         if(visitas.isEmpty()) throw new IllegalArgumentException("Nao ha visitas desse medico nessa competencia sem relatorio");
         // O relatorio refaz o vinculo pelo caminho atual; o vinculo da conciliacao unica e liberado antes e volta ao fim.
-        for(var visita:visitas) jdbc.update("update producao_visita set hospital_visita_id=null where id=?",visita.get("id"));
+        Lotes.gravar(jdbc,"update producao_visita set hospital_visita_id=null where id=?",visitas.stream().map(v->new Object[]{v.get("id")}).toList());
         List<Map<String,String>> linhas=new ArrayList<>();
         for(var visita:visitas) linhas.add(json.readValue(visita.get("campos").toString(),new TypeReference<LinkedHashMap<String,String>>(){}));
         String nome="conciliacao-unica-"+competencia+"-medico-"+medicoId+".xlsx";
@@ -70,9 +70,9 @@ public class RelatorioUnicoService {
         var resultado=base.importarProducao(hospitalId,medicoId,empresaId,"UNICO",competencia,arquivo,usuario);
         if(resultado.repetido()) throw new IllegalArgumentException("Ja existe um relatorio identico para essas visitas");
         int linha=2;
-        for(var visita:visitas) {
-            jdbc.update("update producao_visita set arquivo_relatorio_id=?,linha_relatorio=? where id=?",resultado.arquivoId(),linha++,visita.get("id"));
-        }
+        List<Object[]> noRelatorio=new ArrayList<>(visitas.size());
+        for(var visita:visitas) noRelatorio.add(new Object[]{resultado.arquivoId(),linha++,visita.get("id")});
+        Lotes.gravar(jdbc,"update producao_visita set arquivo_relatorio_id=?,linha_relatorio=? where id=?",noRelatorio);
         return new Resultado(resultado.relatorioId(),resultado.arquivoId(),visitas.size());
     }
 

@@ -15,6 +15,24 @@ import org.springframework.mock.web.MockMultipartFile;
 class LeitorPlanilhaVisitasTest {
 
     @Test
+    @DisplayName("CH-2026-0018: producao com 28.000 linhas e aceita e acima do limite e recusada")
+    void aceitaPlanilhaGrandeERecusaAcimaDoLimite() throws Exception {
+        var linhas = ler(false, planilhaDeProducao(28_000));
+        assertThat(linhas).hasSize(28_000);
+        assertThat(linhas.getLast().numero()).isEqualTo(28_001);
+        assertThatThrownBy(() -> ler(false, planilhaDeProducao(LeitorPlanilhaVisitas.LIMITE_LINHAS + 1)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("Limite de 50000 linhas por aba");
+    }
+
+    private static String[][] planilhaDeProducao(int registros) {
+        var linhas = new String[registros + 1][];
+        linhas[0] = new String[] {"Atendimento", "Dt."};
+        for (int i = 1; i <= registros; i++) linhas[i] = new String[] {Integer.toString(i), "2026-01-05"};
+        return linhas;
+    }
+
+    @Test
     void importaProducaoComUmaColunaEPreservaRepeticoes() throws Exception {
         try (var workbook = new XSSFWorkbook(); var output = new ByteArrayOutputStream()) {
             var sheet = workbook.createSheet();

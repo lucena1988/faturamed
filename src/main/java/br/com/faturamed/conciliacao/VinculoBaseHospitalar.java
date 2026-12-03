@@ -32,23 +32,25 @@ public class VinculoBaseHospitalar {
         var cadastroService=new MedicoCadastroService(jdbc);
         var cadastros=medicoId==null?cadastroService.listar():List.<MedicoCadastroService.Medico>of();
         Set<Integer> usados=new HashSet<>();
+        // Estado do hospital lido uma vez: relatorios grandes nao podem consultar o banco a cada visita.
+        Set<Integer> validas=new HashSet<>(jdbc.queryForList("select id from visita_base_hospitalar where hospital_id=? and decisao in ('ORIGINAL','VISITA_DISTINTA')",Integer.class,hospitalId));
+        Map<Integer,Vinculo> reservas=vinculosDe("select r.visita_id,r.relatorio_raiz_id,r.linha_producao from reserva_base_hospitalar r join visita_base_hospitalar v on v.id=r.visita_id where v.hospital_id=?",hospitalId);
+        Map<Integer,Vinculo> ocupadas=vinculosDe("select b.visita_id,b.relatorio_id,b.linha_producao from vinculo_base_hospitalar b join visita_base_hospitalar v on v.id=b.visita_id where v.hospital_id=?",hospitalId);
+        Set<Integer> emAnalise=new HashSet<>(jdbc.queryForList("select anterior_id from visita_base_hospitalar where hospital_id=? and anterior_id is not null and decisao='EM_ANALISE'",Integer.class,hospitalId));
+        List<Object[]> novosVinculos=new ArrayList<>(),novasReservas=new ArrayList<>();
         for(var visita:relatorio.visitas()) {
             if(visita.hospital()==null) continue;
             int visitaId=visita.hospital().linha();
-            var registros=jdbc.queryForList("select hospital_id,decisao from visita_base_hospitalar where id=?",visitaId);
-            if(registros.isEmpty() || ((Number)registros.getFirst().get("hospital_id")).longValue()!=hospitalId
-                    || !Set.of("ORIGINAL","VISITA_DISTINTA").contains(registros.getFirst().get("decisao")))
+            if(!validas.contains(visitaId))
                 throw new ConflitoRevisaoException("Visita hospitalar indisponivel. Confira a base");
             if(!usados.add(visitaId)) throw new ConflitoRevisaoException("A mesma visita hospitalar nao pode atender duas linhas de producao");
-            var reservas=jdbc.queryForList("select relatorio_raiz_id,linha_producao from reserva_base_hospitalar where visita_id=?",visitaId);
-            if(!reservas.isEmpty() && (((Number)reservas.getFirst().get("relatorio_raiz_id")).longValue()!=raiz
-                    || ((Number)reservas.getFirst().get("linha_producao")).intValue()!=visita.linhaMedico()))
+            var reserva=reservas.get(visitaId);
+            if(reserva!=null && (reserva.relatorio()!=raiz || reserva.linha()!=visita.linhaMedico()))
                 throw new ConflitoRevisaoException("Visita ID "+visitaId+" ja vinculada ao historico de outra linha ou producao");
-            var ocupadas=jdbc.queryForList("select relatorio_id,linha_producao from vinculo_base_hospitalar where visita_id=?",visitaId);
-            boolean mesmoVinculo=!ocupadas.isEmpty() && ((Number)ocupadas.getFirst().get("relatorio_id")).longValue()==relatorioId
-                    && ((Number)ocupadas.getFirst().get("linha_producao")).intValue()==visita.linhaMedico();
-            if(!ocupadas.isEmpty() && !mesmoVinculo) throw new ConflitoRevisaoException("Visita ID "+visitaId+" ja vinculada a outra linha ou producao. Analise a duplicidade");
-            if(!mesmoVinculo && !jdbc.queryForList("select id from visita_base_hospitalar where anterior_id=? and decisao='EM_ANALISE'",visitaId).isEmpty())
+            var ocupada=ocupadas.get(visitaId);
+            boolean mesmoVinculo=ocupada!=null && ocupada.relatorio()==relatorioId && ocupada.linha()==visita.linhaMedico();
+            if(ocupada!=null && !mesmoVinculo) throw new ConflitoRevisaoException("Visita ID "+visitaId+" ja vinculada a outra linha ou producao. Analise a duplicidade");
+            if(!mesmoVinculo && emAnalise.contains(visitaId))
                 throw new ConflitoRevisaoException("Resolva a possivel duplicidade na base hospitalar antes de vincular esta visita");
             if(medicoId!=null && visita.medicoCadastroId()!=null && !visita.medicoCadastroId().equals(medicoId))
                 throw new IllegalArgumentException("O medico deve corresponder ao selecionado na importacao da producao");
@@ -62,9 +64,18 @@ public class VinculoBaseHospitalar {
         }
         jdbc.update("delete from vinculo_base_hospitalar where relatorio_id=?",relatorioId);
         for(var visita:relatorio.visitas()) if(visita.hospital()!=null) {
-            jdbc.update("insert into vinculo_base_hospitalar(visita_id,relatorio_id,linha_producao) values(?,?,?)",visita.hospital().linha(),relatorioId,visita.linhaMedico());
-            jdbc.update("insert into reserva_base_hospitalar(visita_id,relatorio_raiz_id,linha_producao) values(?,?,?) on conflict(visita_id) do nothing",visita.hospital().linha(),raiz,visita.linhaMedico());
+            novosVinculos.add(new Object[]{visita.hospital().linha(),relatorioId,visita.linhaMedico()});
+            novasReservas.add(new Object[]{visita.hospital().linha(),raiz,visita.linhaMedico()});
         }
+        Lotes.gravar(jdbc,"insert into vinculo_base_hospitalar(visita_id,relatorio_id,linha_producao) values(?,?,?)",novosVinculos);
+        Lotes.gravar(jdbc,"insert into reserva_base_hospitalar(visita_id,relatorio_raiz_id,linha_producao) values(?,?,?) on conflict(visita_id) do nothing",novasReservas);
+    }
+
+    private record Vinculo(long relatorio,int linha) {}
+    private Map<Integer,Vinculo> vinculosDe(String sql,long hospitalId) {
+        Map<Integer,Vinculo> resultado=new HashMap<>();
+        jdbc.query(sql,rs->{ resultado.put(rs.getInt(1),new Vinculo(rs.getLong(2),rs.getInt(3))); },hospitalId);
+        return resultado;
     }
 
     public Set<Integer> reservadas(long relatorioId) {
