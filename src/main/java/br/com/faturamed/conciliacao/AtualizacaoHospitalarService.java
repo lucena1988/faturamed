@@ -18,11 +18,11 @@ public class AtualizacaoHospitalarService {
     }
 
     public boolean aplicar(long hospitalId,long arquivoId,LeitorPlanilhaVisitas.Linha origem,
-            ConciliadorVisitas.RegistroHospital registro,List<ConciliadorVisitas.RegistroHospital> recebidos,
+            ConciliadorVisitas.RegistroHospital registro,java.util.function.Predicate<ConciliadorVisitas.RegistroHospital> unicoNoArquivo,
             List<MedicoCadastroService.Medico> cadastros,long usuarioId) throws Exception {
         var identidade=identidade(registro,cadastros);
         if(identidade.medico()==null || identidade.codigo().isBlank()) return false;
-        if(recebidos.stream().filter(item->identidade(item,cadastros).equals(identidade)).count()!=1) return false;
+        if(!unicoNoArquivo.test(registro)) return false;
         var anteriores=jdbc.queryForList("select id,campos::text from visita_base_hospitalar where hospital_id=? and atendimento=? and data_visita=? and decisao in ('ORIGINAL','VISITA_DISTINTA') order by id",hospitalId,registro.atendimento(),registro.data());
         List<Map<String,Object>> compativeis=new ArrayList<>();
         for(var anterior:anteriores) {
@@ -40,6 +40,14 @@ public class AtualizacaoHospitalarService {
         jdbc.update("update visita_base_hospitalar set campos=?::jsonb,medico_nome=?,arquivo_atual_id=?,linha_atual=?,tipo_procedimento=? where id=?",
                 depois,registro.medico(),arquivoId,origem.numero(),registro.tipo(),visitaId);
         return true;
+    }
+
+    /** Diz se so um registro do arquivo tem a identidade do informado; as identidades sao contadas uma unica vez. */
+    public java.util.function.Predicate<ConciliadorVisitas.RegistroHospital> unicos(List<ConciliadorVisitas.RegistroHospital> recebidos,
+            List<MedicoCadastroService.Medico> cadastros) {
+        Map<Identidade,Integer> total=new HashMap<>();
+        recebidos.forEach(item->total.merge(identidade(item,cadastros),1,Integer::sum));
+        return registro->Integer.valueOf(1).equals(total.get(identidade(registro,cadastros)));
     }
 
     private Identidade identidade(ConciliadorVisitas.RegistroHospital registro,List<MedicoCadastroService.Medico> cadastros) {

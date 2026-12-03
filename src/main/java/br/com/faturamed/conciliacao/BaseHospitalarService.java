@@ -69,28 +69,56 @@ public class BaseHospitalarService {
         Map<Integer,LeitorPlanilhaVisitas.Linha> origens=new HashMap<>();
         linhas.forEach(linha->origens.put(linha.numero(),linha));
         var cadastros=medicos.listar();
+        var unicoNoArquivo=modoHospital.equals("ATUALIZAR")?atualizacoes.unicos(registros,cadastros):null;
+        // Na carga NOVO, as repeticoes sao procuradas em memoria e os IDs reservados antes, para gravar em lotes
+        // inclusive as linhas que apontam para outra do mesmo arquivo. ATUALIZAR altera registros existentes e
+        // continua consultando e gravando linha a linha.
+        boolean emLotes=modoHospital.equals("NOVO");
+        Map<ConciliadorVisitas.Chave,List<Map<String,Object>>> originais=emLotes?originaisDoHospital(hospitalId):Map.of();
+        var ids=jdbc.queryForList("select nextval(pg_get_serial_sequence('visita_base_hospitalar','id'))::int from generate_series(1,?)",Integer.class,registros.size()).iterator();
+        List<Object[]> novas=new ArrayList<>();
+        String inserirVisita="""
+                insert into visita_base_hospitalar(id,arquivo_id,hospital_id,linha,atendimento,data_visita,medico_nome,campos,anterior_id,decisao,arquivo_atual_id,linha_atual,tipo_procedimento)
+                values(?,?,?,?,?,?,?,?::jsonb,?,?,?,?,?)
+                """;
         for(var registro:registros) {
             if(registro.data()==null) throw new IllegalArgumentException("Data da visita ausente na linha "+registro.linha());
             var linha=origens.get(registro.linha());
-            if(modoHospital.equals("ATUALIZAR") && atualizacoes.aplicar(hospitalId,arquivoId,linha,registro,registros,cadastros,usuario.id())) {
+            if(modoHospital.equals("ATUALIZAR") && atualizacoes.aplicar(hospitalId,arquivoId,linha,registro,unicoNoArquivo,cadastros,usuario.id())) {
                 atualizadas++;
                 continue;
             }
-            var anteriores=jdbc.queryForList("select id,medico_nome,campos->>'cod produto' as codigo,campos->>'produto' as produto from visita_base_hospitalar where hospital_id=? and atendimento=? and data_visita=? and decisao in ('ORIGINAL','VISITA_DISTINTA') order by id",hospitalId,registro.atendimento(),registro.data());
+            var chave=new ConciliadorVisitas.Chave(registro.atendimento(),registro.data());
+            List<Map<String,Object>> anteriores=emLotes?originais.getOrDefault(chave,List.of()):jdbc.queryForList("select id,medico_nome,campos->>'cod produto' as codigo,campos->>'produto' as produto from visita_base_hospitalar where hospital_id=? and atendimento=? and data_visita=? and decisao in ('ORIGINAL','VISITA_DISTINTA') order by id",hospitalId,registro.atendimento(),registro.data());
             var semelhantes=anteriores.stream().filter(anterior->mesmoMedico(registro.medico(),texto(anterior,"medico_nome"),cadastros)
                     && mesmoProcedimento(registro.codigo(),registro.procedimento(),Objects.toString(anterior.get("codigo"),""),Objects.toString(anterior.get("produto"),""))).toList();
             Integer anteriorId=semelhantes.isEmpty()?null:(int)numero(semelhantes.getFirst(),"id");
             if(anteriorId!=null) divergencias++;
-            jdbc.update("""
-                    insert into visita_base_hospitalar(arquivo_id,hospital_id,linha,atendimento,data_visita,medico_nome,campos,anterior_id,decisao,arquivo_atual_id,linha_atual,tipo_procedimento)
-                    values(?,?,?,?,?,?,?::jsonb,?,?,?,?,?)
-                    """,arquivoId,hospitalId,registro.linha(),registro.atendimento(),registro.data(),registro.medico(),json.writeValueAsString(linha.campos()),anteriorId,anteriorId==null?"ORIGINAL":"EM_ANALISE",arquivoId,registro.linha(),registro.tipo());
+            int id=ids.next();
+            if(emLotes && anteriorId==null) originais.computeIfAbsent(chave,k->new ArrayList<>()).add(anterior(id,registro.medico(),linha.campos().get("cod produto"),linha.campos().get("produto")));
+            novas.add(new Object[]{id,arquivoId,hospitalId,registro.linha(),registro.atendimento(),registro.data(),registro.medico(),json.writeValueAsString(linha.campos()),anteriorId,anteriorId==null?"ORIGINAL":"EM_ANALISE",arquivoId,registro.linha(),registro.tipo()});
+            if(!emLotes || novas.size()>=Lotes.TAMANHO) { Lotes.gravar(jdbc,inserirVisita,novas); novas.clear(); }
         }
+        Lotes.gravar(jdbc,inserirVisita,novas);
         jdbc.update("update arquivo_base_hospitalar set quantidade_registros=? where id=?",registros.size(),arquivoId);
         String mes=competencia;
         int fora=(int)registros.stream().filter(r->!r.data().toString().startsWith(mes)).count();
         publicador.publishEvent(new FechamentoFaturadoEventos.PlanilhaHospitalImportada(hospitalId,hospitais.buscar(hospitalId).nome(),competencia,registros.size(),usuario.id()));
         return new Resultado(arquivoId,null,registros.size(),divergencias,false,atualizadas,fora);
+    }
+
+    /** Registros originais ja gravados no hospital, por atendimento e data, na ordem do ID. */
+    private Map<ConciliadorVisitas.Chave,List<Map<String,Object>>> originaisDoHospital(long hospitalId) {
+        Map<ConciliadorVisitas.Chave,List<Map<String,Object>>> resultado=new HashMap<>();
+        jdbc.query("select id,atendimento,data_visita,medico_nome,campos->>'cod produto' as codigo,campos->>'produto' as produto from visita_base_hospitalar where hospital_id=? and decisao in ('ORIGINAL','VISITA_DISTINTA') order by id",
+                rs->{ resultado.computeIfAbsent(new ConciliadorVisitas.Chave(rs.getString("atendimento"),rs.getObject("data_visita",java.time.LocalDate.class)),k->new ArrayList<>())
+                        .add(anterior(rs.getInt("id"),rs.getString("medico_nome"),rs.getString("codigo"),rs.getString("produto"))); },hospitalId);
+        return resultado;
+    }
+    private static Map<String,Object> anterior(int id,String medico,String codigo,String produto) {
+        Map<String,Object> item=new HashMap<>();
+        item.put("id",id); item.put("medico_nome",medico); item.put("codigo",codigo); item.put("produto",produto);
+        return item;
     }
 
     @Transactional(rollbackFor=Exception.class)
@@ -241,14 +269,17 @@ public class BaseHospitalarService {
         estado.atual().visitas().forEach(visita->anteriores.put(visita.linhaMedico(),visita));
         List<ConciliadorVisitas.Visita> visitas=new ArrayList<>();
         Map<Integer,ConciliadorVisitas.Visita> porLinha=new HashMap<>();
+        var vinculados=vinculados(hospitalId,anteriores.values());
+        var cadastros=medicos.listar();
+        var identificar=identificacao.identificador(cadastros);
         for(var visita:calculado.visitas()) {
             var anterior=anteriores.get(visita.linhaMedico());
             var ultima=ultimasRevisoes.get(visita.linhaMedico());
             ConciliadorVisitas.Visita atualizada;
             if(ultima!=null && ultima.acao()!=RevisaoVisitaRequest.Acao.RESTAURAR_AUTOMATICO) {
-                atualizada=atualizarRevisada(anterior,ultima,visita.candidatos());
+                atualizada=atualizarRevisada(anterior,ultima,visita.candidatos(),vinculados);
             } else if(anterior.hospital()!=null) {
-                atualizada=atualizarVinculada(estado.original(),anterior);
+                atualizada=atualizarVinculada(estado.original(),anterior,vinculados,cadastros,identificar);
             } else {
                 atualizada=visita;
             }
@@ -275,13 +306,14 @@ public class BaseHospitalarService {
     }
 
     private ConciliadorVisitas.Visita atualizarRevisada(ConciliadorVisitas.Visita anterior,
-            RevisaoVisitasService.Revisao ultima, List<ConciliadorVisitas.RegistroHospital> candidatos) throws Exception {
+            RevisaoVisitasService.Revisao ultima, List<ConciliadorVisitas.RegistroHospital> candidatos,
+            Map<Integer,LeitorPlanilhaVisitas.Linha> vinculados) {
         if(anterior.hospital()==null) {
             return new ConciliadorVisitas.Visita(anterior.linhaMedico(),anterior.atendimento(),anterior.data(),
                     anterior.status(),anterior.motivo(),anterior.original(),null,candidatos,
                     anterior.camposRevisados(),anterior.medicoProducao());
         }
-        var hospital=registroHospital(anterior.hospital().linha());
+        var hospital=motor.conciliar("Base","","",List.of(),List.of(vinculado(vinculados,anterior.hospital().linha()))).hospitalSemProducao().getFirst();
         var listaCandidatos=candidatos.stream().anyMatch(item->item.linha()==hospital.linha())
                 ? candidatos.stream().map(item->item.linha()==hospital.linha()?hospital:item).toList()
                 : java.util.stream.Stream.concat(candidatos.stream(),java.util.stream.Stream.of(hospital)).toList();
@@ -299,24 +331,34 @@ public class BaseHospitalarService {
                 anterior.camposRevisados(),anterior.medicoProducao());
     }
 
-    private LeitorPlanilhaVisitas.Linha complementado(int visitaId,LeitorPlanilhaVisitas.Linha linha) {
-        Long hospitalId=jdbc.queryForObject("select hospital_id from visita_base_hospitalar where id=?",Long.class,visitaId);
-        return repasses.complementar(hospitalId,List.of(linha)).getFirst();
+    /** Registros do hospital ligados as visitas do relatorio, ja com o repasse cadastrado, em uma unica leitura. */
+    private Map<Integer,LeitorPlanilhaVisitas.Linha> vinculados(long hospitalId,Collection<ConciliadorVisitas.Visita> visitas) throws Exception {
+        Set<Integer> ids=new HashSet<>();
+        visitas.forEach(visita->{ if(visita.hospital()!=null) ids.add(visita.hospital().linha()); });
+        if(ids.isEmpty()) return Map.of();
+        List<LeitorPlanilhaVisitas.Linha> linhas=new ArrayList<>();
+        for(var registro:jdbc.queryForList("select id,campos::text as campos from visita_base_hospitalar where hospital_id=?",hospitalId)) {
+            int id=(int)numero(registro,"id");
+            if(ids.contains(id)) linhas.add(new LeitorPlanilhaVisitas.Linha(id,json.readValue(texto(registro,"campos"),new TypeReference<>(){})));
+        }
+        Map<Integer,LeitorPlanilhaVisitas.Linha> resultado=new HashMap<>();
+        repasses.complementar(hospitalId,linhas).forEach(linha->resultado.put(linha.numero(),linha));
+        return resultado;
     }
 
-    private ConciliadorVisitas.RegistroHospital registroHospital(int id) throws Exception {
-        String campos=jdbc.queryForObject("select campos::text from visita_base_hospitalar where id=?",String.class,id);
-        var linha=complementado(id,new LeitorPlanilhaVisitas.Linha(id,json.readValue(campos,new TypeReference<>(){})));
-        return motor.conciliar("Base","","",List.of(),List.of(linha)).hospitalSemProducao().getFirst();
+    private static LeitorPlanilhaVisitas.Linha vinculado(Map<Integer,LeitorPlanilhaVisitas.Linha> vinculados,int id) {
+        return Objects.requireNonNull(vinculados.get(id),()->"Registro hospitalar "+id+" nao encontrado na base");
     }
 
-    private ConciliadorVisitas.Visita atualizarVinculada(ConciliadorVisitas.Relatorio relatorio,ConciliadorVisitas.Visita anterior) throws Exception {
-        int id=anterior.hospital().linha();
-        String campos=jdbc.queryForObject("select campos::text from visita_base_hospitalar where id=?",String.class,id);
-        var hospital=complementado(id,new LeitorPlanilhaVisitas.Linha(id,json.readValue(campos,new TypeReference<>(){})));
-        Long medico=medicos.identificar(anterior,medicos.listar());
-        return identificacao.conciliar(relatorio.hospital(),relatorio.arquivoMedico(),"Base hospitalar",
-                List.of(new LeitorPlanilhaVisitas.Linha(anterior.linhaMedico(),anterior.original())),List.of(hospital),medico).visitas().getFirst();
+    private ConciliadorVisitas.Visita atualizarVinculada(ConciliadorVisitas.Relatorio relatorio,ConciliadorVisitas.Visita anterior,
+            Map<Integer,LeitorPlanilhaVisitas.Linha> vinculados,List<MedicoCadastroService.Medico> cadastros,
+            java.util.function.Function<String,Long> identificar) {
+        var hospital=List.of(vinculado(vinculados,anterior.hospital().linha()));
+        var producao=List.of(new LeitorPlanilhaVisitas.Linha(anterior.linhaMedico(),anterior.original()));
+        Long medico=anterior.medicoCadastroId()!=null?anterior.medicoCadastroId():identificar.apply(anterior.medicoEfetivo());
+        if(medico==null) return motor.conciliar(relatorio.hospital(),relatorio.arquivoMedico(),"Base hospitalar",producao,hospital).visitas().getFirst();
+        var cadastro=cadastros.stream().filter(item->item.id()==medico).findFirst().orElseGet(()->medicos.buscar(medico));
+        return identificacao.conciliar(relatorio.hospital(),relatorio.arquivoMedico(),"Base hospitalar",producao,hospital,cadastro,identificar).visitas().getFirst();
     }
 
     /** Tipo informado na importacao. No hospital, substitui a classificacao automatica dos procedimentos do arquivo; na producao, e apenas informativo. */

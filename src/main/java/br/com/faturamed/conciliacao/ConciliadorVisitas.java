@@ -113,6 +113,13 @@ public class ConciliadorVisitas {
             porChave.computeIfAbsent(new Chave(registro.atendimento(), registro.data()), k -> new ArrayList<>()).add(registro);
         }
         var registros = porChave.values().stream().flatMap(List::stream).toList();
+        // Indices por atendimento e por data: sem eles cada linha da producao varreria todos os registros do hospital.
+        Map<String, List<RegistroHospital>> porAtendimento = new HashMap<>();
+        Map<LocalDate, List<RegistroHospital>> porData = new HashMap<>();
+        for (var registro : registros) {
+            porAtendimento.computeIfAbsent(registro.atendimento(), k -> new ArrayList<>()).add(registro);
+            porData.computeIfAbsent(registro.data(), k -> new ArrayList<>()).add(registro);
+        }
         Map<Integer, List<RegistroHospital>> porLinha = new HashMap<>();
         Map<Integer, Long> disputas = new HashMap<>();
         // Primeiro as linhas com atendimento; as visitas do hospital que elas encontram ficam
@@ -120,13 +127,13 @@ public class ConciliadorVisitas {
         Set<Integer> reivindicadas = new HashSet<>();
         for (var linha : medico) {
             if (semAtendimento(linha)) continue;
-            var candidatos = refinar(candidatos(registros, chaveMedico(linha)), linha.campos());
+            var candidatos = refinar(candidatos(porAtendimento, chaveMedico(linha)), linha.campos());
             porLinha.put(linha.numero(), candidatos);
             for (var h : candidatos) { disputas.merge(h.linha(), 1L, Long::sum); reivindicadas.add(h.linha()); }
         }
         for (var linha : medico) {
             if (!semAtendimento(linha)) continue;
-            var candidatos = refinar(porDataEMedico(registros, chaveMedico(linha).data(), linha.campo("Medico"), reivindicadas), linha.campos());
+            var candidatos = refinar(porDataEMedico(porData, chaveMedico(linha).data(), linha.campo("Medico"), reivindicadas), linha.campos());
             porLinha.put(linha.numero(), candidatos);
             for (var h : candidatos) disputas.merge(h.linha(), 1L, Long::sum);
         }
@@ -198,16 +205,16 @@ public class ConciliadorVisitas {
 
     // Sem atendimento, so e seguro procurar com data e medico informados (o nome ja chega
     // normalizado pelo cadastro quando a producao e de um medico identificado).
-    private List<RegistroHospital> porDataEMedico(List<RegistroHospital> registros, LocalDate data, String medico, Set<Integer> reivindicadas) {
+    private List<RegistroHospital> porDataEMedico(Map<LocalDate, List<RegistroHospital>> porData, LocalDate data, String medico, Set<Integer> reivindicadas) {
         String nome = LeitorPlanilhaVisitas.normalizar(medico);
         if (data == null || nome.isBlank()) return List.of();
-        return registros.stream().filter(h -> !reivindicadas.contains(h.linha()) && data.equals(h.data())
+        return porData.getOrDefault(data, List.of()).stream().filter(h -> !reivindicadas.contains(h.linha())
                 && LeitorPlanilhaVisitas.normalizar(h.medico()).equals(nome)).toList();
     }
 
-    private List<RegistroHospital> candidatos(List<RegistroHospital> registros, Chave chave) {
-        return registros.stream().filter(h -> h.atendimento().equals(chave.atendimento())
-                && (chave.data() == null || h.data().equals(chave.data()))).toList();
+    private List<RegistroHospital> candidatos(Map<String, List<RegistroHospital>> porAtendimento, Chave chave) {
+        return porAtendimento.getOrDefault(chave.atendimento(), List.of()).stream()
+                .filter(h -> chave.data() == null || h.data().equals(chave.data())).toList();
     }
 
     private boolean conflita(LeitorPlanilhaVisitas.Linha linha, RegistroHospital hospital) {

@@ -86,6 +86,23 @@ class BaseHospitalarIntegracaoTest {
         long relatorio=service.importarProducao(hospital,ana,"2026-09",producao,usuario).relatorioId();
         assertThat(revisoes.carregar(relatorio).atual().visitas()).extracting(ConciliadorVisitas.Visita::status).containsOnly(ConciliadorVisitas.Status.PAGA);
     }
+    @Test void repeticaoNoMesmoArquivoGrandeEDetectadaMesmoAtravessandoLotes() throws Exception {
+        List<List<String>> linhas=new ArrayList<>();
+        linhas.add(List.of("Atendimento","Data Consumo","Medico","Cod Produto","Produto","Valor Tot","Regra","Vl. A Repassar","Setor"));
+        int distintas=Lotes.TAMANHO+5;
+        String medico=nome(ana);
+        for(int i=0;i<distintas;i++) linhas.add(List.of("G"+i,"2026-09-01",medico,"101","Visita","100","1","100","Faturado"));
+        // Repete a primeira (ja gravada no primeiro lote) e a ultima (ainda no lote pendente).
+        linhas.add(linhas.get(1));
+        linhas.add(linhas.get(distintas));
+        var resultado=service.importarHospital(hospital,"2026-09",planilha(linhas),usuario);
+        assertThat(resultado.visitas()).isEqualTo(distintas+2);
+        assertThat(resultado.divergencias()).isEqualTo(2);
+        assertThat(jdbc.queryForList("""
+                select a.atendimento from visita_base_hospitalar v join visita_base_hospitalar a on a.id=v.anterior_id
+                where v.hospital_id=? and v.decisao='EM_ANALISE' order by v.linha
+                """,String.class,hospital)).containsExactly("G0","G"+(distintas-1));
+    }
     @Test void migracaoReclassificaRepeticoesAntigasDeExamesDistintos() throws Exception {
         var cabecalho=List.of("Atendimento","Data Consumo","Medico","Cod Produto","Produto","Valor Tot","Regra","Vl. A Repassar","Setor");
         var eco=List.of("57480748","2026-09-18",nome(ana),"40901106","Ecodopplercardiograma Transtoracico","266.12","0.5","133.06","Faturado");

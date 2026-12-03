@@ -135,6 +135,21 @@ function showReport(id, data, tracking) {
   renderRows();
   FaturamedLiberacao.carregar(id);
 }
+// Relatorios grandes passam de 28 mil linhas; desenhar tudo travava a tela. Filtros, fila e totais continuam sobre todas.
+const PAGINA = 500;
+let limiteLinhas = PAGINA, filtroDasLinhas = '';
+function paginaDeLinhas(itens, chave) {
+  if (chave !== filtroDasLinhas) { filtroDasLinhas = chave; limiteLinhas = PAGINA; }
+  let mais = document.querySelector('#rows-mais');
+  if (!mais) {
+    mais = document.createElement('button'); mais.type = 'button'; mais.id = 'rows-mais';
+    mais.addEventListener('click', () => { limiteLinhas += PAGINA; renderRows(); });
+    document.querySelector('#rows').closest('.conciliation-table').after(mais);
+  }
+  mais.hidden = itens.length <= limiteLinhas;
+  mais.textContent = `Mostrar mais (${limiteLinhas} de ${itens.length} na tela)`;
+  return itens.slice(0, limiteLinhas);
+}
 function renderRows() {
   if (!report) return;
   const status = document.querySelector('#status').value;
@@ -186,7 +201,7 @@ function renderRows() {
     const item = node('div', label); item.append(node('strong', value)); stats.append(item);
   }
   const rows = document.querySelector('#rows'); rows.replaceChildren();
-  for (const visit of filtered) {
+  for (const visit of paginaDeLinhas(filtered, [reportId, status, search, doctor.value, origin, category, queueOnly].join('|'))) {
     const h = visit.hospital;
     const total = visit.camposRevisados ? visit.valorHospital : visit.valorHospital ?? h?.valorTotal;
     const repasse = visit.camposRevisados ? visit.repasse : visit.repasse ?? h?.repasse;
