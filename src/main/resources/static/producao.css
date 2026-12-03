@@ -77,3 +77,12 @@ main.account-workspace.prod-pagina { max-width: none; width: auto; margin-left: 
   border-radius: 14px; border: 1px solid var(--line); background: var(--surface); box-shadow: 0 12px 30px rgba(0,0,0,.16); animation: fm-entra .2s ease-out; }
 .pl-barra #sel-resumo { margin-right: auto; }
 .pl-aviso { color: #a12b36; font-weight: 700; }
+
+/* galeria de multiplas fotos e PDFs do lote */
+.prod-galeria { display: flex; flex-wrap: wrap; gap: 10px; align-items: stretch; width: 100%; }
+.prod-anexo-card { position: relative; display: flex; flex-direction: column; align-items: center; gap: 4px; width: 112px; padding: 6px; border: 1px solid var(--line, #ccd); border-radius: 10px; background: var(--surface, #fff); }
+.prod-anexo-card img { width: 100%; height: 76px; max-height: 76px; object-fit: cover; border-radius: 6px; margin: 0; cursor: zoom-in; }
+.prod-anexo-pdf { display: flex; align-items: center; justify-content: center; width: 100%; height: 76px; border-radius: 6px; background: var(--surface-soft, #f3f5f8); color: var(--primary, #1f5c99); font-weight: 700; font-size: .85rem; text-decoration: none; border: 1px dashed var(--line, #ccd); }
+.prod-anexo-nome { width: 100%; font-size: .72rem; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: .85; }
+.prod-anexo-remover { position: absolute; top: 2px; right: 2px; width: 22px; height: 22px; border: 0; border-radius: 50%; background: rgba(0,0,0,.65); color: #fff; font-size: .75rem; line-height: 1; cursor: pointer; display: grid; place-items: center; }
+.prod-anexo-remover:hover { background: #b02a37; }

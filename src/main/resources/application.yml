@@ -46,6 +46,13 @@ server:
         secure: ${SESSION_COOKIE_SECURE:false}
 
 faturamed:
+  ocr:
+    motor: ${OCR_MOTOR:auto}
+    rapidocr:
+      python: ${RAPIDOCR_PYTHON:/opt/ocr-venv/bin/python}
+      script: ${RAPIDOCR_SCRIPT:/app/ocr_etiquetas.py}
+      idle-seconds: ${RAPIDOCR_IDLE_SECONDS:300}
+      timeout-segundos: ${RAPIDOCR_TIMEOUT_SEGUNDOS:120}
   producao:
     prazo-conferencia-dias: ${PRAZO_CONFERENCIA_DIAS:5}
     lembrete-cron: ${LEMBRETE_PRAZO_CRON:0 0 8 * * MON-FRI}

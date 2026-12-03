@@ -52,17 +52,19 @@ public class ProtecaoDadosRotinas {
         if (etiquetas + fotos > 0) LOG.info("Protecao de dados: {} etiqueta(s) e {} foto(s) antigas criptografadas", etiquetas, fotos);
     }
 
-    /** Fotos das folhas so ficam guardadas ate N dias depois da NF; os dados das etiquetas continuam no lote. */
+    /** Fotos e anexos das folhas so ficam guardados ate N dias depois da NF; os dados das etiquetas continuam no lote. */
     @Scheduled(cron = "${faturamed.producao.guarda-foto-cron:0 30 2 * * *}")
     public int descartarFotosVencidas() {
         List<Long> lotes = jdbc.queryForList("""
                 select l.id from producao_lote l
-                where l.foto is not null and l.status='ENVIADO'
+                where (l.foto is not null or exists (select 1 from producao_lote_anexo a where a.lote_id=l.id))
+                  and l.status='ENVIADO'
                   and not exists (select 1 from producao_fechamento_item fi join producao_item i on i.id=fi.item_id
                                   join producao_fechamento f on f.id=fi.fechamento_id
                                   where i.lote_id=l.id and fi.situacao='INCLUIDA'
                                     and (f.status <> 'NF_EMITIDA' or f.nf_data > current_date - ?::int))""", Long.class, guardaFotoDias);
         for (Long id : lotes) {
+            jdbc.update("delete from producao_lote_anexo where lote_id=?", id);
             jdbc.update("update producao_lote set foto=null, foto_tipo=null, foto_removida_em=now() where id=?", id);
             historico.lote(id, "FOTO_DESCARTADA", "Foto da folha descartada pela política de guarda (" + guardaFotoDias + " dias após a NF)", "sistema");
         }

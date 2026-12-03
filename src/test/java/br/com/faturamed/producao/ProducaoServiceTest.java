@@ -173,4 +173,52 @@ class ProducaoServiceTest {
         assertThat(service.duplicidades(java.util.Arrays.asList("123 4567", "1234567", "7654321", null), 3L)).isEmpty();
         verify(jdbc).query(contains("i.nr_atendimento in (?,?)"), any(RowMapper.class), eq("1234567"), eq("7654321"), eq(3L));
     }
+
+    @Test
+    void anexosMultiplosCiframESincronizamPrimeiraImagemEValidamStatusEnviado() {
+        lote(70, "RASCUNHO", List.of());
+        byte[] img = {1, 2, 3}, cif = {9, 9};
+        when(jdbc.queryForObject(contains("coalesce(max(ordem)"), eq(Integer.class), eq(70L))).thenReturn(0);
+        when(cripto.cifrarArquivo(img)).thenReturn(cif);
+        when(jdbc.queryForObject(contains("insert into producao_lote_anexo"), eq(Long.class), eq(70L), eq(0), eq("f1.jpg"), eq(cif), eq("image/jpeg"))).thenReturn(501L);
+
+        var a = service.adicionarAnexo(70L, " f1.jpg ", img, "image/jpeg", "u");
+        assertThat(a.id()).isEqualTo(501L);
+        assertThat(a.ordem()).isZero();
+        verify(jdbc).update(contains("update producao_lote set foto=?"), eq(cif), eq("image/jpeg"), eq(70L));
+
+        when(jdbc.query(contains("from producao_lote_anexo"), any(RowMapper.class), eq(70L))).thenReturn(List.of(a));
+        assertThat(service.listarAnexos(70L)).containsExactly(a);
+
+        when(jdbc.queryForList(contains("from producao_lote_anexo where lote_id=? and id=?"), eq(70L), eq(501L)))
+                .thenReturn(List.of(Map.of("arquivo", cif, "tipo", "image/jpeg", "nome_arquivo", "f1.jpg")));
+        when(cripto.decifrarArquivo(cif)).thenReturn(img);
+        assertThat(service.buscarAnexo(70L, 501L)).containsEntry("arquivo", img);
+
+        when(jdbc.queryForList(contains("from producao_lote_anexo where lote_id=? and id=?"), eq(70L), eq(999L)))
+                .thenReturn(List.of());
+        assertThatThrownBy(() -> service.buscarAnexo(70L, 999L)).isInstanceOf(RecursoNaoEncontradoException.class);
+
+        when(jdbc.update("delete from producao_lote_anexo where lote_id=? and id=?", 70L, 501L)).thenReturn(1);
+        service.excluirAnexo(70L, 501L, "u");
+        verify(historico).lote(70L, "FOTO", "Arquivo removido do lote", "u");
+
+        when(jdbc.update("delete from producao_lote_anexo where lote_id=? and id=?", 70L, 999L)).thenReturn(0);
+        assertThatThrownBy(() -> service.excluirAnexo(70L, 999L, "u")).isInstanceOf(RecursoNaoEncontradoException.class);
+
+        lote(71, "ENVIADO", List.of());
+        assertThatThrownBy(() -> service.adicionarAnexo(71L, "a.pdf", img, "application/pdf", "u")).isInstanceOf(ConflitoRevisaoException.class);
+        assertThatThrownBy(() -> service.excluirAnexo(71L, 501L, "u")).isInstanceOf(ConflitoRevisaoException.class);
+    }
+
+    @Test
+    void marcarConferidoAcionaAprendizadoOcrQuandoPresente() {
+        var aprendizado = mock(AprendizadoOcrService.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "aprendizadoOcr", aprendizado);
+        var it = item("1234567", "P", 5L, null, false);
+        lote(80, "RASCUNHO", List.of(), it);
+        when(jdbc.queryForObject(contains("select fechamento_id"), eq(Long.class), eq(80L))).thenReturn(null);
+        service.alterarStatus(80, "CONFERIDO", "u");
+        verify(aprendizado).aprenderDoLoteConferido(eq(1L), eq(List.of(it)));
+    }
 }
