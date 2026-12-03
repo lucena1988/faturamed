@@ -16,7 +16,7 @@ import org.springframework.web.multipart.MultipartFile;
 
 @Component
 public class LeitorPlanilhaVisitas {
-    /** Indice maximo de linha por aba; protege a memoria, pois a planilha inteira e carregada. */
+    /** Indice maximo de linha com conteudo por aba; protege a memoria, pois a planilha inteira e carregada. */
     static final int LIMITE_LINHAS = 50_000;
     public record Linha(int numero, Map<String, String> campos) {
         public String campo(String nome) { return campos.getOrDefault(normalizar(nome), ""); }
@@ -77,11 +77,13 @@ public class LeitorPlanilhaVisitas {
 
     private List<Aba> lerXlsx(InputStream input) throws Exception {
         List<Aba> abas = new ArrayList<>();
-        try (Workbook workbook = WorkbookFactory.create(input)) {
+        try (Workbook workbook = WorkbookFactory.create(LinhasVazias.descartar(input))) {
             for (Sheet sheet : workbook) {
-                if (sheet.getLastRowNum() > LIMITE_LINHAS) throw new IllegalArgumentException("Limite de " + LIMITE_LINHAS + " linhas por aba");
+                // O Excel pode gravar linhas apenas formatadas ate o fim da aba; so conta ate a ultima com conteudo.
+                int ultima = ultimaComConteudo(sheet);
+                if (ultima > LIMITE_LINHAS) throw new IllegalArgumentException("Limite de " + LIMITE_LINHAS + " linhas por aba");
                 List<Map<Integer, String>> linhas = new ArrayList<>();
-                for (int i = 0; i <= sheet.getLastRowNum(); i++) {
+                for (int i = 0; i <= ultima; i++) {
                     Map<Integer, String> valores = new LinkedHashMap<>();
                     Row row = sheet.getRow(i);
                     if (row != null) for (Cell cell : row) {
@@ -102,6 +104,19 @@ public class LeitorPlanilhaVisitas {
             }
         }
         return abas;
+    }
+
+    private static int ultimaComConteudo(Sheet sheet) {
+        int ultima = -1;
+        for (Row row : sheet) {
+            for (Cell cell : row) {
+                CellType tipo = cell.getCellType() == CellType.FORMULA ? cell.getCachedFormulaResultType() : cell.getCellType();
+                if (tipo == CellType.BLANK || tipo == CellType.STRING && cell.getStringCellValue().isBlank()) continue;
+                ultima = row.getRowNum();
+                break;
+            }
+        }
+        return ultima;
     }
 
     private List<Aba> lerBinario(InputStream input) throws Exception {
@@ -125,14 +140,21 @@ public class LeitorPlanilhaVisitas {
                     List<Map<Integer, String>> linhas = new ArrayList<>();
                     var handler = new XSSFSheetXMLHandler.SheetContentsHandler() {
                         private Map<Integer, String> atual;
+                        private int linha;
                         public void startRow(int rowNum) {
-                            if (rowNum > LIMITE_LINHAS) throw new IllegalArgumentException("Limite de " + LIMITE_LINHAS + " linhas por aba");
-                            while (linhas.size() <= rowNum) linhas.add(new LinkedHashMap<>());
-                            atual = linhas.get(rowNum);
+                            atual = null;
+                            linha = rowNum;
                         }
                         public void endRow(int rowNum) {}
                         public void cell(String ref, String value, XSSFComment comment) {
-                            atual.put((int) new CellReference(ref).getCol(), Objects.toString(value, "").trim());
+                            String texto = Objects.toString(value, "").trim();
+                            if (texto.isEmpty()) return;
+                            if (atual == null) {
+                                if (linha > LIMITE_LINHAS) throw new IllegalArgumentException("Limite de " + LIMITE_LINHAS + " linhas por aba");
+                                while (linhas.size() <= linha) linhas.add(new LinkedHashMap<>());
+                                atual = linhas.get(linha);
+                            }
+                            atual.put((int) new CellReference(ref).getCol(), texto);
                         }
                     };
                     new XSSFBSheetHandler(sheet, styles, null, strings, handler, formatter, false).parse();

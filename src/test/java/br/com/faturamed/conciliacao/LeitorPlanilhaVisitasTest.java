@@ -25,6 +25,28 @@ class LeitorPlanilhaVisitasTest {
                 .hasMessage("Limite de 50000 linhas por aba");
     }
 
+    @Test
+    @DisplayName("CH-2026-0018: linhas apenas formatadas ate o fim da aba nao contam no limite")
+    void ignoraLinhasFormatadasSemConteudo() throws Exception {
+        try (var workbook = new XSSFWorkbook(); var output = new ByteArrayOutputStream()) {
+            var sheet = workbook.createSheet();
+            sheet.createRow(0).createCell(0).setCellValue("Atendimento");
+            sheet.createRow(1).createCell(0).setCellValue("123");
+            var estilo = workbook.createCellStyle();
+            estilo.setWrapText(true);
+            sheet.createRow(3).setRowStyle(estilo);
+            sheet.createRow(4).createCell(0).setCellValue("456");
+            sheet.createRow(60_000).setRowStyle(estilo);
+            sheet.createRow(70_000).createCell(0).setCellStyle(estilo);
+            sheet.createRow(1_048_575).setRowStyle(estilo);
+            workbook.write(output);
+            var linhas = new LeitorPlanilhaVisitas().ler(new MockMultipartFile("producao", "medico.xlsx",
+                    "application/octet-stream", output.toByteArray()), false);
+            assertThat(linhas).extracting(LeitorPlanilhaVisitas.Linha::numero).containsExactly(2, 5);
+            assertThat(linhas.getLast().campo("Atendimento")).isEqualTo("456");
+        }
+    }
+
     private static String[][] planilhaDeProducao(int registros) {
         var linhas = new String[registros + 1][];
         linhas[0] = new String[] {"Atendimento", "Dt."};
