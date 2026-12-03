@@ -118,6 +118,7 @@ public class RevisaoVisitasService {
         List<Revisao> historico = new ArrayList<>();
         Map<Integer, ConciliadorVisitas.Visita> atualizadas = new HashMap<>();
         long versao = 0;
+        var porAtendimento = linhas.isEmpty() ? Map.<String, List<ConciliadorVisitas.RegistroHospital>>of() : aplicador.registrosPorAtendimento(original);
         for (var registro : linhas) {
             long revisaoId = ((Number) registro.get("id")).longValue();
             var antes = json.readValue(registro.get("antes").toString(), ConciliadorVisitas.Visita.class);
@@ -126,7 +127,8 @@ public class RevisaoVisitasService {
             historico.add(new Revisao(revisaoId, ((Number) registro.get("linha_medico")).intValue(),
                     RevisaoVisitaRequest.Acao.valueOf(registro.get("acao").toString()),
                     registro.get("responsavel").toString(), registro.get("justificativa").toString(), criado, antes, depois));
-            var candidatos=aplicador.candidatos(original,depois.atendimento(),depois.data());
+            var candidatos=porAtendimento.getOrDefault(depois.atendimento(),List.of()).stream()
+                    .filter(h->depois.data()==null || h.data().equals(depois.data())).toList();
             atualizadas.put(depois.linhaMedico(),new ConciliadorVisitas.Visita(depois.linhaMedico(),depois.atendimento(),depois.data(),depois.status(),depois.motivo(),depois.original(),depois.hospital(),candidatos,depois.camposRevisados(),depois.medicoProducao())); versao = revisaoId;
         }
         var visitas = original.visitas().stream().map(v -> atualizadas.getOrDefault(v.linhaMedico(), v)).toList();

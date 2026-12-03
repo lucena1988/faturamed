@@ -119,6 +119,10 @@ public class AplicadorRevisaoVisita {
         return registrosHospital(base).stream().filter(h -> h.atendimento().equals(atendimento)
                 && (data == null || h.data().equals(data))).toList();
     }
+    /** Mesmos registros e ordem de {@link #candidatos}, para quem precisa consultar muitos atendimentos. */
+    Map<String, List<ConciliadorVisitas.RegistroHospital>> registrosPorAtendimento(ConciliadorVisitas.Relatorio base) {
+        return registrosHospital(base).stream().collect(java.util.stream.Collectors.groupingBy(ConciliadorVisitas.RegistroHospital::atendimento));
+    }
     private List<ConciliadorVisitas.RegistroHospital> registrosHospital(ConciliadorVisitas.Relatorio base) {
         Map<Integer, ConciliadorVisitas.RegistroHospital> registros = new java.util.LinkedHashMap<>();
         base.hospitalSemProducao().forEach(h -> registros.put(h.linha(), h));

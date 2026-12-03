@@ -85,6 +85,9 @@ public class ProducaoPrimeiroService {
         var cadastros=medicoId==null?medicos.listar():List.<MedicoCadastroService.Medico>of();
         SortedMap<String,Integer> competencias=new TreeMap<>();
         int emAnalise=0,semMedico=0;
+        // Uma consulta so para as visitas ja importadas e gravacao em lotes: linha a linha, uma planilha grande levava minutos.
+        var anterioresPorChave=originaisDeOutrosArquivos(hospitalId,arquivoId);
+        List<Object[]> novas=new ArrayList<>(linhas.size());
         for(var linha:linhas) {
             LocalDate data=LeitorPlanilhaVisitas.data(linha.campo("Dt."),linha.numero());
             String atendimento=LeitorPlanilhaVisitas.identificador(linha.campo("Atendimento"));
@@ -93,32 +96,44 @@ public class ProducaoPrimeiroService {
             if(medico==null) semMedico++;
             // Repeticao em outro arquivo entra em analise e nao vira segunda visita disponivel. Repeticoes
             // dentro do mesmo arquivo continuam sendo visitas distintas, como no fluxo atual.
-            var anteriores=jdbc.queryForList("""
-                    select id,campos::text as campos from producao_visita
-                    where hospital_id=? and arquivo_id<>? and atendimento=? and data_visita=? and medico_id is not distinct from ?
-                      and decisao='ORIGINAL' order by id
-                    """,hospitalId,arquivoId,atendimento,data,medico);
             Long anteriorId=null;
-            for(var anterior:anteriores) {
-                Map<String,String> camposAnterior=json.readValue(anterior.get("campos").toString(),new TypeReference<LinkedHashMap<String,String>>(){});
+            for(var anterior:anterioresPorChave.getOrDefault(new ChaveVisita(atendimento,data,medico),List.of())) {
+                Map<String,String> camposAnterior=json.readValue(anterior.campos(),new TypeReference<LinkedHashMap<String,String>>(){});
                 if(BaseHospitalarService.mesmoProcedimento(codigoDe(linha.campos()),nomeDe(linha.campos()),codigoDe(camposAnterior),nomeDe(camposAnterior))) {
-                    anteriorId=((Number)anterior.get("id")).longValue(); break;
+                    anteriorId=anterior.id(); break;
                 }
             }
             var tipoDaLinha=tipoDe(tipo,linha.campos());
             if(anteriorId!=null) emAnalise++;
             String competencia=competenciaDe(data);
             competencias.merge(competencia,1,Integer::sum);
-            jdbc.update("""
-                    insert into producao_visita(arquivo_id,hospital_id,linha,atendimento,data_visita,medico_id,medico_nome,campos,competencia,anterior_id,decisao,situacao,motivo,tipo_procedimento)
-                    values(?,?,?,?,?,?,?,?::jsonb,?,?,?,?,?,?)
-                    """,arquivoId,hospitalId,linha.numero(),atendimento,data,medico,medicoNome,json.writeValueAsString(linha.campos()),
+            novas.add(new Object[]{arquivoId,hospitalId,linha.numero(),atendimento,data,medico,medicoNome,json.writeValueAsString(linha.campos()),
                     competencia,anteriorId,anteriorId==null?"ORIGINAL":"EM_ANALISE",anteriorId==null?"PENDENTE":"EM_ANALISE",
                     anteriorId==null?"Aguardando registro do hospital":"Repeticao de visita ja importada em outro arquivo; aguarda decisao",
-                    tipoDaLinha==null?null:tipoDaLinha.name());
+                    tipoDaLinha==null?null:tipoDaLinha.name()});
         }
+        Lotes.gravar(jdbc,"""
+                insert into producao_visita(arquivo_id,hospital_id,linha,atendimento,data_visita,medico_id,medico_nome,campos,competencia,anterior_id,decisao,situacao,motivo,tipo_procedimento)
+                values(?,?,?,?,?,?,?,?::jsonb,?,?,?,?,?,?)
+                """,novas);
         // Se o hospital ja foi importado, a producao ja nasce conciliada; senao fica aguardando.
         return new Resultado(arquivoId,false,linhas.size(),emAnalise,semMedico,competencias,conciliacao.conciliar(hospitalId));
+    }
+
+    private record ChaveVisita(String atendimento,LocalDate data,Long medicoId) {}
+    private record VisitaAnterior(long id,String campos) {}
+
+    /** Visitas originais ja importadas em outros arquivos do hospital, na ordem do ID. */
+    private Map<ChaveVisita,List<VisitaAnterior>> originaisDeOutrosArquivos(long hospitalId,long arquivoId) {
+        Map<ChaveVisita,List<VisitaAnterior>> resultado=new HashMap<>();
+        jdbc.query("""
+                select id,atendimento,data_visita,medico_id,campos::text as campos from producao_visita
+                where hospital_id=? and arquivo_id<>? and decisao='ORIGINAL' order by id
+                """,rs->{
+                    var chave=new ChaveVisita(rs.getString("atendimento"),rs.getObject("data_visita",LocalDate.class),rs.getObject("medico_id",Long.class));
+                    resultado.computeIfAbsent(chave,k->new ArrayList<>()).add(new VisitaAnterior(rs.getLong("id"),rs.getString("campos")));
+                },hospitalId,arquivoId);
+        return resultado;
     }
 
     /** Visitas da producao do hospital, com a competencia efetiva (a manual, se houver). */

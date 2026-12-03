@@ -81,12 +81,28 @@
     selMed.replaceChildren(new Option('Todos', ''), ...nomes.map(n => new Option(n, n)), new Option('Não identificado', '__SEM__'));
     selMed.value = [...selMed.options].some(o => o.value === medAtual) ? medAtual : '';
   }
+  // Planilhas grandes passam de 28 mil visitas; desenhar tudo travava a tela. Filtros e contagens continuam sobre todas.
+  const PAGINA = 500;
+  const limites = {}, filtros = {};
+  function pagina(corpo, itens, chave) {
+    const id = corpo.id;
+    if (filtros[id] !== chave) { filtros[id] = chave; limites[id] = PAGINA; }
+    let mais = find(`${id}-mais`);
+    if (!mais) {
+      mais = element('button'); mais.type = 'button'; mais.id = `${id}-mais`;
+      mais.addEventListener('click', () => { limites[id] += PAGINA; (id === 'visits' ? renderVisits : renderOrphans)(); });
+      corpo.closest('.conciliation-table').after(mais);
+    }
+    mais.hidden = itens.length <= limites[id];
+    mais.textContent = `Mostrar mais (${limites[id]} de ${itens.length} na tela)`;
+    return itens.slice(0, limites[id]);
+  }
   function renderVisits() {
     const comp = find('competencia-filter').value, status = find('status').value, med = find('medico-filter').value, busca = find('search').value.trim(), tipo = find('tipo-filter').value;
     const filtradas = visitas.filter(v => (!comp || v.competencia === comp) && (!status || v.situacao === status) && (!tipo || v.tipo_procedimento === tipo)
       && (!med || (med === '__SEM__' ? !nomeMedico(v) : nomeMedico(v) === med)) && v.atendimento.includes(busca));
     find('visits').replaceChildren();
-    for (const v of filtradas) {
+    for (const v of pagina(find('visits'), filtradas, [find('hospital').value, comp, status, med, busca, tipo].join('|'))) {
       const row = element('tr');
       row.append(element('td', v.id));
       const atend = element('td'); atend.append(element('div', v.atendimento || 'Sem atendimento')); const sub = element('div', dataBr(v.data_visita)); sub.className = 'muted'; atend.append(sub); row.append(atend);
@@ -163,7 +179,7 @@
     find(botao).addEventListener('click', () => find(dialogo).close());
   function renderOrphans() {
     find('orphans').replaceChildren();
-    for (const h of semProducao) {
+    for (const h of pagina(find('orphans'), semProducao, find('hospital').value)) {
       const row = element('tr');
       for (const value of [h.id, h.atendimento, dataBr(h.data_visita), mesAno(h.competencia_exame), h.medico_nome || 'Não identificado']) row.append(element('td', value));
       row.append(celulaExame(h.codigo_procedimento, h.procedimento));

@@ -76,6 +76,11 @@ public class ConciliacaoUnicaService {
         Map<String,List<Map<String,Object>>> porChave=new HashMap<>();
         hospitalPorId.values().forEach(h->porChave.computeIfAbsent(h.get("atendimento")+"|"+h.get("data_visita"),k->new ArrayList<>()).add(h));
 
+        // As gravacoes sao acumuladas e enviadas em lotes; nada abaixo le o que sera gravado.
+        List<Object[]> medicosInferidos=new ArrayList<>(),situacoes=new ArrayList<>(),vinculadasNovas=new ArrayList<>();
+        Map<String,Optional<Long>> identificados=new HashMap<>();
+        java.util.function.Function<String,Long> identificar=nome->identificados.computeIfAbsent(nome,n->Optional.ofNullable(medicos.identificarNome(n,cadastros))).orElse(null);
+
         int inferidos=0;
         Map<Long,List<Map<String,Object>>> grupos=new LinkedHashMap<>();
         List<Map<String,Object>> semMedico=new ArrayList<>();
@@ -86,10 +91,10 @@ public class ConciliacaoUnicaService {
                 // Como na producao coletiva atual: um unico registro hospitalar para atendimento e data identifica o medico.
                 var candidatos=porChave.getOrDefault(visita.get("atendimento")+"|"+visita.get("data_visita"),List.of());
                 if(candidatos.size()==1) {
-                    Long identificado=medicos.identificarNome(candidatos.getFirst().get("medico_nome").toString(),cadastros);
+                    Long identificado=identificar.apply(candidatos.getFirst().get("medico_nome").toString());
                     if(identificado!=null) {
                         medico=identificado; inferidos++;
-                        jdbc.update("update producao_visita set medico_id=?,medico_inferido=true where id=?",medico,id);
+                        medicosInferidos.add(new Object[]{medico,id});
                     }
                 }
             }
@@ -104,7 +109,13 @@ public class ConciliacaoUnicaService {
             String motivo=temCandidatos?"Medico da producao nao identificado e ha registro do hospital para atendimento e data; confira o cadastro do medico"
                     :"Aguardando registro do hospital";
             if(temCandidatos) divergentes++; else pendentes++;
-            jdbc.update("update producao_visita set situacao=?,motivo=?,conciliado_em=now() where id=?",situacao,motivo,id);
+            situacoes.add(new Object[]{situacao,motivo,id});
+        }
+        // Registros do hospital separados por medico uma unica vez, e nao a cada grupo.
+        Map<Long,List<Map<String,Object>>> hospitalPorMedico=new HashMap<>();
+        if(!grupos.isEmpty()) for(var h:hospitalPorId.values()) {
+            Long dono=identificar.apply(h.get("medico_nome").toString());
+            if(dono!=null) hospitalPorMedico.computeIfAbsent(dono,k->new ArrayList<>()).add(h);
         }
         for(var grupo:grupos.entrySet()) {
             long medicoId=grupo.getKey();
@@ -112,8 +123,7 @@ public class ConciliacaoUnicaService {
             for(var visita:grupo.getValue())
                 producao.add(new LeitorPlanilhaVisitas.Linha(Math.toIntExact(((Number)visita.get("id")).longValue()),json.readValue(visita.get("campos").toString(),new TypeReference<>(){})));
             List<LeitorPlanilhaVisitas.Linha> hospitalLinhas=new ArrayList<>();
-            for(var h:hospitalPorId.values()) {
-                if(!Objects.equals(medicos.identificarNome(h.get("medico_nome").toString(),cadastros),medicoId)) continue;
+            for(var h:hospitalPorMedico.getOrDefault(medicoId,List.of())) {
                 hospitalLinhas.add(new LeitorPlanilhaVisitas.Linha(((Number)h.get("id")).intValue(),json.readValue(h.get("campos").toString(),new TypeReference<>(){})));
             }
             var relatorio=identificacao.conciliar(nomeHospital,"Conciliacao unica","Base hospitalar",producao,repasses.complementar(hospitalId,hospitalLinhas),medicoId);
@@ -122,14 +132,16 @@ public class ConciliacaoUnicaService {
                 boolean vincula=resultado.hospital()!=null && resultado.status()!=ConciliadorVisitas.Status.DIVERGENTE;
                 if(vincula) {
                     vinculadas++;
-                    jdbc.update("update producao_visita set situacao=?,motivo=?,hospital_visita_id=?,conciliado_em=now() where id=?",
-                            resultado.status().name(),resultado.motivo(),resultado.hospital().linha(),id);
+                    vinculadasNovas.add(new Object[]{resultado.status().name(),resultado.motivo(),resultado.hospital().linha(),id});
                 } else {
                     if(resultado.status()==ConciliadorVisitas.Status.DIVERGENTE) divergentes++; else pendentes++;
-                    jdbc.update("update producao_visita set situacao=?,motivo=?,conciliado_em=now() where id=?",resultado.status().name(),resultado.motivo(),id);
+                    situacoes.add(new Object[]{resultado.status().name(),resultado.motivo(),id});
                 }
             }
         }
+        Lotes.gravar(jdbc,"update producao_visita set medico_id=?,medico_inferido=true where id=?",medicosInferidos);
+        Lotes.gravar(jdbc,"update producao_visita set situacao=?,motivo=?,hospital_visita_id=?,conciliado_em=now() where id=?",vinculadasNovas);
+        Lotes.gravar(jdbc,"update producao_visita set situacao=?,motivo=?,conciliado_em=now() where id=?",situacoes);
         return new Resumo(vinculadas,divergentes,pendentes,inferidos);
     }
 
