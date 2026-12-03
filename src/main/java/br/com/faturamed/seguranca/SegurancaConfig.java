@@ -31,9 +31,9 @@ public class SegurancaConfig {
     static String politicaConteudo(String dominioVideo) {
         String video = br.com.faturamed.chat.VideoConfig.normalizar(dominioVideo);
         String extraScript = video.isEmpty() ? "" : " https://" + video;
-        String frame = video.isEmpty() ? "" : " frame-src https://" + video + ";";
-        return "default-src 'self'; script-src 'self'" + extraScript + "; style-src 'self' 'unsafe-inline'; img-src 'self' data:;"
-                + frame + " object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'";
+        String frame = " frame-src 'self' blob:" + (video.isEmpty() ? "" : " https://" + video) + ";";
+        return "default-src 'self'; script-src 'self'" + extraScript + "; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:;"
+                + frame + " object-src 'self' blob:; base-uri 'self'; frame-ancestors 'self'; form-action 'self'";
     }
     @Bean SecurityFilterChain security(HttpSecurity http, UsuarioService users, br.com.faturamed.conciliacao.MedicoCadastroService medicos,
             @org.springframework.beans.factory.annotation.Value("${faturamed.video.dominio:}") String dominioVideo) throws Exception {
@@ -52,7 +52,9 @@ public class SegurancaConfig {
                 .requestMatchers("/chamados.html", "/chamados.js", "/chamados.css", "/api/**").hasAnyRole("ADMIN", "DEV", "OPERADOR")
                 .anyRequest().hasAnyRole("ADMIN", "DEV", "OPERADOR"))
             .requestCache(RequestCacheConfigurer::disable)
-            .headers(headers -> headers.contentSecurityPolicy(policy -> policy.policyDirectives(politicaConteudo(dominioVideo))))
+            .headers(headers -> headers
+                .frameOptions(frame -> frame.sameOrigin())
+                .contentSecurityPolicy(policy -> policy.policyDirectives(politicaConteudo(dominioVideo))))
             .exceptionHandling(errors -> errors
                 .authenticationEntryPoint((request,response,error) -> {
                     if(api.matches(request)) json(response,401,"Sessao expirada. Entre novamente");

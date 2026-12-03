@@ -98,7 +98,7 @@
 @keyframes fm-brilho { from { background-position: 200% 0; } to { background-position: -200% 0; } }
 
 /* ---------- tela vazia ---------- */
-.fm-vazio td { padding: 36px 16px !important; text-align: center; }
+.account-table .fm-vazio td, .fm-vazio td { display: table-cell; padding: 36px 16px !important; text-align: center; }
 .fm-vazio-icone { display: inline-grid; place-items: center; width: 48px; height: 48px; border-radius: 50%; background: var(--mod-suave, var(--primary-soft)); color: var(--mod-forte, var(--primary-strong)); margin-bottom: 8px; }
 .fm-vazio-icone svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .fm-vazio strong { display: block; font-size: 1rem; margin-bottom: 4px; }

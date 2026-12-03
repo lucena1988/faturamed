@@ -97,7 +97,7 @@
       <td>${l.status === 'ENVIADO' && l.fechamentoId ? `<a class="secondary-button pl-planilha" href="/api/producao/fechamentos/${Number(l.fechamentoId)}/planilha" title="Planilha do fechamento nº ${Number(l.fechamentoId)}">Planilha</a>` : ''}</td></tr>`).join('')
       : fmUi.vazio(10, p.toString()
         ? {titulo: 'Nenhum lote com esses filtros', texto: 'Ajuste o período, hospital ou status.', icone: 'busca'}
-        : {titulo: 'Nenhum lote lançado ainda', texto: 'Lance o primeiro lote com as etiquetas recebidas do hospital.', acao: '<button type="button" class="primary-button" data-novo-lote>+ Novo lote</button>'});
+        : {titulo: 'Nenhum lote lançado ainda', texto: 'Lance o primeiro lote com as etiquetas recebidas do hospital.'});
   }
 
   function renderCards(lotes, filtrado) {
@@ -117,11 +117,141 @@
       .replaceAll('<div class="fm-card" data-status', '<div class="fm-card clicavel" data-status').replaceAll('<div class="fm-card zerado" data-status', '<div class="fm-card zerado clicavel" data-status');
   }
 
-  function mostrar(view) { if (view === 'lista') sujo = false; $('#view-lista').hidden = view !== 'lista'; $('#view-lote').hidden = view !== 'lote'; msg(''); }
+  function mostrar(view) { fecharLightbox(); if (view === 'lista') sujo = false; $('#view-lista').hidden = view !== 'lista'; $('#view-lote').hidden = view !== 'lote'; msg(''); }
+
+  const pdfBlobCache = new Map(); // serverUrl -> blobUrl
+  function limparCachePdf() {
+    for (const u of pdfBlobCache.values()) URL.revokeObjectURL(u);
+    pdfBlobCache.clear();
+  }
 
   function limparFotosPendentes() {
     for (const p of fotosPendentes) if (p.url) URL.revokeObjectURL(p.url);
     fotosPendentes = [];
+  }
+
+  let lightboxFotos = [];
+  let lightboxIdx = -1;
+  let lightboxReqId = 0;
+
+  function anexosDisponiveis() {
+    const lista = [];
+    for (const a of anexosSalvos) {
+      const ehPdf = a.tipo === 'application/pdf';
+      lista.push({
+        url: `/api/producao/lotes/${Number(lote.id)}/anexos/${Number(a.id)}`,
+        nome: a.nomeArquivo || (ehPdf ? 'documento.pdf' : 'foto'),
+        ehPdf
+      });
+    }
+    for (const p of fotosPendentes) {
+      const ehPdf = p.tipo === 'application/pdf';
+      lista.push({url: p.url, nome: p.nome || (ehPdf ? 'documento.pdf' : 'foto'), ehPdf});
+    }
+    if (!lista.length && legadoTemFoto && lote?.id) {
+      const src = $('#foto-preview').getAttribute('src') || `/api/producao/lotes/${Number(lote.id)}/foto`;
+      lista.push({url: src, nome: 'Foto da folha', ehPdf: false});
+    }
+    return lista;
+  }
+
+  async function resolverUrlPdf(url) {
+    if (url.startsWith('blob:')) return url;
+    if (pdfBlobCache.has(url)) return pdfBlobCache.get(url);
+    const r = await fetch(url);
+    if (!r.ok) throw new Error(`Não foi possível carregar o PDF (${r.status}).`);
+    const raw = await r.blob();
+    const blob = raw.type === 'application/pdf' ? raw : new Blob([raw], {type: 'application/pdf'});
+    const blobUrl = URL.createObjectURL(blob);
+    pdfBlobCache.set(url, blobUrl);
+    return blobUrl;
+  }
+
+  async function atualizarLightbox() {
+    const lb = $('#foto-lightbox');
+    const item = lightboxFotos[lightboxIdx];
+    if (!item) { fecharLightbox(); return; }
+    const reqId = ++lightboxReqId;
+    const img = $('#foto-lightbox-img');
+    const pdfWrap = $('#foto-lightbox-pdf-wrap');
+    const btnZoom = $('#foto-lightbox-zoom');
+    const btnAbrir = $('#foto-lightbox-abrir');
+    const contador = lightboxFotos.length > 1 ? ` (${lightboxIdx + 1}/${lightboxFotos.length})` : '';
+    $('#foto-lightbox-titulo').textContent = item.nome + contador;
+    lb.classList.remove('zoom');
+    btnZoom.textContent = 'Ampliar';
+    $('#foto-lightbox-prev').hidden = lightboxFotos.length <= 1;
+    $('#foto-lightbox-next').hidden = lightboxFotos.length <= 1;
+
+    if (item.ehPdf) {
+      img.hidden = true;
+      img.removeAttribute('src');
+      btnZoom.hidden = true;
+      btnAbrir.href = item.url;
+      btnAbrir.hidden = false;
+      pdfWrap.innerHTML = '';
+      pdfWrap.hidden = false;
+      try {
+        const pdfUrl = await resolverUrlPdf(item.url);
+        if (reqId !== lightboxReqId || lb.hidden) return;
+        const iframe = document.createElement('iframe');
+        iframe.className = 'prod-lightbox-pdf';
+        iframe.title = item.nome || 'Visualização do PDF';
+        iframe.src = pdfUrl;
+        pdfWrap.replaceChildren(iframe);
+      } catch (err) {
+        if (reqId !== lightboxReqId || lb.hidden) return;
+        msg(err.message || 'Não foi possível abrir o PDF no visualizador.', true);
+      }
+    } else {
+      pdfWrap.hidden = true;
+      pdfWrap.innerHTML = '';
+      btnAbrir.hidden = true;
+      btnAbrir.removeAttribute('href');
+      btnZoom.hidden = false;
+      img.hidden = false;
+      img.src = item.url;
+      img.alt = item.nome;
+    }
+  }
+
+  function abrirLightbox(url) {
+    lightboxFotos = anexosDisponiveis();
+    if (!lightboxFotos.length && url) lightboxFotos = [{url, nome: 'Foto da folha', ehPdf: false}];
+    lightboxIdx = Math.max(0, lightboxFotos.findIndex(f => f.url === url));
+    $('#foto-lightbox').hidden = false;
+    document.body.style.overflow = 'hidden';
+    atualizarLightbox();
+    $('#foto-lightbox-fechar').focus();
+  }
+
+  function fecharLightbox() {
+    const lb = $('#foto-lightbox');
+    if (!lb || lb.hidden) return;
+    lightboxReqId++;
+    lb.hidden = true;
+    lb.classList.remove('zoom');
+    const img = $('#foto-lightbox-img');
+    img.removeAttribute('src');
+    img.hidden = false;
+    const pdfWrap = $('#foto-lightbox-pdf-wrap');
+    pdfWrap.innerHTML = '';
+    pdfWrap.hidden = true;
+    document.body.style.overflow = '';
+    lightboxIdx = -1;
+  }
+
+  function alternarZoomLightbox() {
+    if (lightboxFotos[lightboxIdx]?.ehPdf) return;
+    const lb = $('#foto-lightbox');
+    const ativo = lb.classList.toggle('zoom');
+    $('#foto-lightbox-zoom').textContent = ativo ? 'Ajustar à tela' : 'Ampliar';
+  }
+
+  function navegarLightbox(delta) {
+    if (lightboxFotos.length <= 1) return;
+    lightboxIdx = (lightboxIdx + delta + lightboxFotos.length) % lightboxFotos.length;
+    atualizarLightbox();
   }
 
   function renderGaleria() {
@@ -129,28 +259,25 @@
     const img = $('#foto-preview');
     const bloqueado = lote?.status === 'ENVIADO';
     const itensGal = [];
-    let primeiraImgUrl = null;
 
     for (const a of anexosSalvos) {
       const url = `/api/producao/lotes/${Number(lote.id)}/anexos/${Number(a.id)}`;
       const ehPdf = a.tipo === 'application/pdf';
       const nome = a.nomeArquivo || (ehPdf ? 'documento.pdf' : 'foto');
-      if (!ehPdf && !primeiraImgUrl) primeiraImgUrl = url;
       itensGal.push(`<div class="prod-anexo-card" data-anexo-salvo="${Number(a.id)}">` +
         (ehPdf
-          ? `<a class="prod-anexo-pdf" href="${url}" target="_blank" rel="noopener noreferrer" title="${esc(nome)}">PDF</a>`
-          : `<img src="${url}" alt="${esc(nome)}" data-ver-img>`) +
+          ? `<button type="button" class="prod-anexo-pdf" data-ver-anexo data-url="${url}" title="Clique para visualizar PDF">PDF</button>`
+          : `<img src="${url}" alt="${esc(nome)}" data-ver-anexo data-url="${url}" title="Clique para ampliar">`) +
         `<span class="prod-anexo-nome" title="${esc(nome)}">${esc(nome)}</span>` +
         (bloqueado ? '' : `<button type="button" class="prod-anexo-remover" data-rem-salvo="${Number(a.id)}" title="Remover anexo" aria-label="Remover anexo">×</button>`) +
         `</div>`);
     }
     fotosPendentes.forEach((p, idx) => {
       const ehPdf = p.tipo === 'application/pdf';
-      if (!ehPdf && !primeiraImgUrl) primeiraImgUrl = p.url;
       itensGal.push(`<div class="prod-anexo-card" data-anexo-pend="${idx}">` +
         (ehPdf
-          ? `<a class="prod-anexo-pdf" href="${p.url}" target="_blank" rel="noopener noreferrer" title="${esc(p.nome)}">PDF</a>`
-          : `<img src="${p.url}" alt="${esc(p.nome)}" data-ver-img>`) +
+          ? `<button type="button" class="prod-anexo-pdf" data-ver-anexo data-url="${p.url}" title="Clique para visualizar PDF">PDF</button>`
+          : `<img src="${p.url}" alt="${esc(p.nome)}" data-ver-anexo data-url="${p.url}" title="Clique para ampliar">`) +
         `<span class="prod-anexo-nome" title="${esc(p.nome)}">${esc(p.nome)}</span>` +
         (bloqueado ? '' : `<button type="button" class="prod-anexo-remover" data-rem-pend="${idx}" title="Remover anexo" aria-label="Remover anexo">×</button>`) +
         `</div>`);
@@ -159,13 +286,8 @@
     if (itensGal.length) {
       gal.innerHTML = itensGal.join('');
       gal.hidden = false;
-      if (primeiraImgUrl && (img.hidden || !img.getAttribute('src'))) {
-        img.src = primeiraImgUrl;
-        img.hidden = false;
-      } else if (!primeiraImgUrl) {
-        img.hidden = true;
-        img.removeAttribute('src');
-      }
+      img.hidden = true;
+      img.removeAttribute('src');
     } else {
       gal.innerHTML = '';
       gal.hidden = true;
@@ -182,8 +304,9 @@
   }
 
   async function abrir(id) {
+    fecharLightbox();
     const f = $('#cabecalho');
-    f.reset(); limparFotosPendentes(); anexosSalvos = []; legadoTemFoto = false; sessaoOcr = null;
+    f.reset(); limparFotosPendentes(); limparCachePdf(); anexosSalvos = []; legadoTemFoto = false; sessaoOcr = null;
     $('#foto').value = ''; $('#aviso-dup').hidden = true; $('#ocr-aviso').textContent = '';
     exibirFaltas = false; mostrarProblemas([]);
     selMedicos.clear(); selExames.clear();
@@ -383,20 +506,89 @@
     return achado ? achado.id : null;
   }
 
+  const FRASES_OCR = [
+    'Estou tentando ler estas etiquetas…',
+    'Decifrando essas etiquetas…',
+    'Acho que a impressora estava com o toner fraco nesse dia. Mas vai dar certo!',
+    'Caraca… colaram tudo torto! Vamos lá!',
+    'A enfermeira estava inspirada nesse dia, hein!',
+    'Nossa… esse paciente eu acho que já vi por aqui!',
+    'Passando a lupa no código de barras… calma que ele sai!',
+    'Conferindo se o número do atendimento não está tímido hoje…',
+    'Quem dobrou a folha bem em cima do nome do convênio? Brincadeira, já achei!',
+    'Ajeitando os óculos para ler a etiqueta lá do cantinho…',
+    'Respirando fundo e encarando essa pilha de etiquetas…',
+    'Esse plantão rendeu, hein? Quase terminando de ler!',
+    'Desvendando a arte moderna dessas etiquetas coladas na folha…',
+    'Separando atendimento por atendimento com carinho…',
+    'Se a impressora colaborou, o faturamento agradece!',
+    'Calma que o café ainda está quente — já já termino!',
+    'Checando se não escapou nenhum dígito da carteirinha…',
+    'Fazendo mágica para transformar foto de papel em tabela certinha…',
+    'Alinhando as etiquetas mentalmente… quase lá!',
+    'Lendo mais rápido que letra de receita médica… prometo!'
+  ];
+
+  function embaralhar(lista) {
+    const copia = lista.slice();
+    for (let i = copia.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [copia[i], copia[j]] = [copia[j], copia[i]];
+    }
+    return copia;
+  }
+
+  function iniciarCarregamentoOcr(progressoInicial) {
+    let fila = embaralhar(FRASES_OCR);
+    let pos = 0;
+    const fecharCubo = window.fmTatil?.carregando(fila[0]);
+    const caixa = document.querySelector('.tt-carregando > div');
+    const fraseEl = caixa?.querySelector('span:last-child');
+    let progEl = null;
+    if (fraseEl) {
+      fraseEl.classList.add('prod-ocr-frase');
+      progEl = document.createElement('small');
+      progEl.className = 'prod-ocr-progresso';
+      progEl.textContent = progressoInicial || '';
+      caixa.append(progEl);
+    }
+    let timerTroca = null;
+    const intervalo = setInterval(() => {
+      if (!fraseEl) return;
+      pos++;
+      if (pos >= fila.length) {
+        const ultima = fila[fila.length - 1];
+        fila = embaralhar(FRASES_OCR);
+        if (fila[0] === ultima && fila.length > 1) [fila[0], fila[1]] = [fila[1], fila[0]];
+        pos = 0;
+      }
+      const proxima = fila[pos];
+      fraseEl.classList.add('trocando');
+      timerTroca = setTimeout(() => {
+        fraseEl.textContent = proxima;
+        fraseEl.classList.remove('trocando');
+      }, 320);
+    }, 5000);
+    return {
+      progresso(txt) { if (progEl) progEl.textContent = txt || ''; },
+      fechar() {
+        clearInterval(intervalo);
+        clearTimeout(timerTroca);
+        fecharCubo?.();
+      }
+    };
+  }
+
   async function lerFoto(e) {
     const arquivos = Array.from(e.target.files || []);
     if (!arquivos.length) return;
-    let primeiraNovaImg = null;
     for (const arquivo of arquivos) {
       const tipo = arquivo.type || (arquivo.name?.toLowerCase().endsWith('.pdf') ? 'application/pdf' : 'image/jpeg');
-      const url = URL.createObjectURL(arquivo);
+      const fonte = tipo === 'application/pdf' && arquivo.type !== 'application/pdf'
+        ? new Blob([arquivo], {type: 'application/pdf'})
+        : arquivo;
+      const url = URL.createObjectURL(fonte);
       fotosPendentes.push({file: arquivo, url, nome: arquivo.name || 'anexo', tipo});
-      if (tipo !== 'application/pdf' && !primeiraNovaImg) primeiraNovaImg = url;
-    }
-    if (primeiraNovaImg) {
-      const img = $('#foto-preview');
-      img.src = primeiraNovaImg;
-      img.hidden = false;
     }
     renderGaleria();
 
@@ -411,13 +603,16 @@
     const erros = [];
 
     try {
-      const fecharCubo = window.fmTatil?.carregando(`Lendo ${arquivos.length > 1 ? arquivos.length + ' arquivos' : 'as etiquetas'}…`);
+      const carregamento = iniciarCarregamentoOcr(
+        arquivos.length > 1 ? `Arquivo 1 de ${arquivos.length} · ${arquivos[0].name || 'arquivo'}` : (arquivos[0].name || ''));
       try {
         for (let idx = 0; idx < arquivos.length; idx++) {
           const arquivo = arquivos[idx];
           const progresso = arquivos.length > 1 ? ` (${idx + 1}/${arquivos.length})` : '';
           rotulo.querySelector('span').textContent = `Lendo${progresso}…`;
           $('#ocr-aviso').textContent = `Lendo ${arquivo.name || 'arquivo'}${progresso}…`;
+          carregamento.progresso(
+            arquivos.length > 1 ? `Arquivo ${idx + 1} de ${arquivos.length} · ${arquivo.name || 'arquivo'}` : (arquivo.name || ''));
           const fd = new FormData();
           fd.append('arquivo', arquivo);
           if (hospitalId) fd.append('hospitalId', hospitalId);
@@ -443,7 +638,7 @@
           }
         }
       } finally {
-        fecharCubo?.();
+        carregamento.fechar();
       }
 
       if (totalLidas > 0) {
@@ -675,24 +870,31 @@
   $('#view-lote').addEventListener('click', e => { if (e.target.closest('[data-remover], [data-ok], [data-revisar-todas]')) marcarSujo(); });
   $('#rapido').addEventListener('submit', proteger(adicionarRapido));
   $('#foto').addEventListener('change', proteger(lerFoto));
-  $('#foto-preview').addEventListener('click', e => e.target.classList.toggle('ampliada'));
+  $('#foto-preview').addEventListener('click', e => abrirLightbox(e.target.getAttribute('src')));
+  $('#foto-lightbox-fechar').addEventListener('click', fecharLightbox);
+  $('#foto-lightbox-zoom').addEventListener('click', alternarZoomLightbox);
+  $('#foto-lightbox-img').addEventListener('click', alternarZoomLightbox);
+  $('#foto-lightbox-prev').addEventListener('click', () => navegarLightbox(-1));
+  $('#foto-lightbox-next').addEventListener('click', () => navegarLightbox(1));
+  $('#foto-lightbox-palco').addEventListener('click', e => { if (e.target === e.currentTarget) fecharLightbox(); });
+  $('#foto-lightbox').addEventListener('click', e => { if (e.target === e.currentTarget) fecharLightbox(); });
+  window.addEventListener('keydown', e => {
+    if ($('#foto-lightbox').hidden) return;
+    if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); fecharLightbox(); }
+    else if (e.key === 'ArrowLeft') { e.preventDefault(); navegarLightbox(-1); }
+    else if (e.key === 'ArrowRight') { e.preventDefault(); navegarLightbox(1); }
+  }, true);
   $('#anexos-galeria').addEventListener('click', proteger(async e => {
-    const ver = e.target.closest('[data-ver-img]');
+    const ver = e.target.closest('[data-ver-anexo]');
     if (ver) {
-      const img = $('#foto-preview');
-      img.src = ver.getAttribute('src');
-      img.hidden = false;
+      abrirLightbox(ver.dataset.url || ver.getAttribute('src'));
       return;
     }
     const remPend = e.target.closest('[data-rem-pend]');
     if (remPend) {
       const idx = +remPend.dataset.remPend;
       const removido = fotosPendentes.splice(idx, 1)[0];
-      if (removido?.url) {
-        const img = $('#foto-preview');
-        if (img.getAttribute('src') === removido.url) { img.hidden = true; img.removeAttribute('src'); }
-        URL.revokeObjectURL(removido.url);
-      }
+      if (removido?.url) URL.revokeObjectURL(removido.url);
       renderGaleria();
       return;
     }
@@ -701,9 +903,8 @@
       const anexoId = +remSalvo.dataset.remSalvo;
       if (!(await fmUi.confirmar({titulo: 'Remover anexo?', texto: 'O arquivo será excluído deste lote.', confirmar: 'Remover', perigo: true}))) return;
       await api(`/api/producao/lotes/${lote.id}/anexos/${anexoId}`, {method: 'DELETE'});
-      const urlRem = `/api/producao/lotes/${Number(lote.id)}/anexos/${Number(anexoId)}`;
-      const img = $('#foto-preview');
-      if (img.getAttribute('src') === urlRem) { img.hidden = true; img.removeAttribute('src'); }
+      const urlAnexo = `/api/producao/lotes/${Number(lote.id)}/anexos/${anexoId}`;
+      if (pdfBlobCache.has(urlAnexo)) { URL.revokeObjectURL(pdfBlobCache.get(urlAnexo)); pdfBlobCache.delete(urlAnexo); }
       anexosSalvos = anexosSalvos.filter(a => a.id !== anexoId);
       renderGaleria();
       msg('Anexo removido.');
