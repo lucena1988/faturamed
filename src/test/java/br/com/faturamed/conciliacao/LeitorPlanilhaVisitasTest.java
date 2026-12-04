@@ -103,6 +103,32 @@ class LeitorPlanilhaVisitasTest {
         }
     }
 
+    @Test
+    @DisplayName("Layout alternativo do hospital reconhece a coluna Vl Repasse")
+    void layoutAlternativoReconheceVlRepasse() throws Exception {
+        var linhas = ler(true, new String[][] {
+                {"Nr atendimento", "Dt procedimento", "Nm medico laudo", "Cd procedimento", "Valor", "Vl Repasse"},
+                {"123", "2026-06-18", "Medico A", "40901106", "266.12", "133.06"}});
+        assertThat(linhas.getFirst().campo("Vl. A Repassar")).isEqualTo("133.06");
+    }
+
+    @Test
+    @DisplayName("Producao medica no layout Nr atendimento / Dt procedimento e aceita sem a linha de soma")
+    void producaoNoLayoutAlternativo() throws Exception {
+        var linhas = ler(false, new String[][] {
+                {"Nm medico laudo", "Nr atendimento", "Cd procedimento", "Ds procedimento", "Dt procedimento", "Nm paciente", "Vl Repasse"},
+                {"Medico A", "123", "40901106", "Ecocardiograma", "2026-06-18", "Paciente A", "133.06"},
+                {"", "", "", "", "", "", "133.06"}});
+        assertThat(linhas).hasSize(1);
+        var linha = linhas.getFirst();
+        assertThat(linha.campo("Atendimento")).isEqualTo("123");
+        assertThat(linha.campo("Dt.")).isEqualTo("2026-06-18");
+        assertThat(linha.campo("Medico")).isEqualTo("Medico A");
+        assertThat(linha.campo("Paciente")).isEqualTo("Paciente A");
+        assertThat(ConciliadorVisitas.codigoProducao(linha.campos())).isEqualTo("40901106");
+        assertThat(ConciliadorVisitas.nomeProducao(linha.campos())).isEqualTo("Ecocardiograma");
+    }
+
     private static String[][] planilhaDeProducao(int registros) {
         var linhas = new String[registros + 1][];
         linhas[0] = new String[] {"Atendimento", "Dt."};
