@@ -16,11 +16,12 @@ import org.springframework.web.multipart.MultipartFile;
 
 @Component
 public class LeitorPlanilhaVisitas {
-    /** Indice maximo de linha por aba; protege a memoria, pois a planilha inteira e carregada. */
+    /** Indice maximo de linha com conteudo por aba; protege a memoria, pois a planilha inteira e carregada. */
     static final int LIMITE_LINHAS = 50_000;
     public record Linha(int numero, Map<String, String> campos) {
         public String campo(String nome) { return campos.getOrDefault(normalizar(nome), ""); }
     }
+    private static final String CELULA_INVALIDA = "##celula-invalida##";
     private record Aba(String nome, List<Map<Integer, String>> linhas) {}
 
     public List<Linha> ler(MultipartFile arquivo, boolean hospital) {
@@ -56,6 +57,12 @@ public class LeitorPlanilhaVisitas {
                         cabecalho.forEach((col, label) -> {
                             if (!label.isBlank()) linha.put(normalizar(label), valores.getOrDefault(col, ""));
                         });
+                        if (linhaDeSoma(linha)) continue;
+                        for (String valor : valores.values()) {
+                            if (valor.startsWith(CELULA_INVALIDA)) {
+                                throw new IllegalArgumentException("Celula invalida: " + valor.substring(CELULA_INVALIDA.length()));
+                            }
+                        }
                         // Visita da producao sem atendimento aguarda o hospital e concilia por data e medico.
                         if (hospital && linha.getOrDefault("atendimento", "").isBlank()) {
                             throw new IllegalArgumentException("Atendimento ausente na linha " + (j + 1));
@@ -75,13 +82,26 @@ public class LeitorPlanilhaVisitas {
         }
     }
 
+    // Colunas que identificam uma visita; qualquer uma preenchida faz a linha ser tratada como registro.
+    private static final List<String> IDENTIFICAM_VISITA = List.of("atendimento", "dt.", "data consumo", "medico", "paciente",
+            "cod produto", "codigo procedimento", "cd procedimento", "codigo do procedimento",
+            "produto", "procedimento/mat-med", "procedimento", "ds procedimento", "descricao procedimento");
+
+    /** Linha de soma ou fechamento da planilha: so traz valores (ou o rotulo "Total"), sem nada que identifique visita. */
+    private static boolean linhaDeSoma(Map<String, String> linha) {
+        return IDENTIFICAM_VISITA.stream().map(coluna -> normalizar(linha.get(coluna)))
+                .allMatch(valor -> valor.isEmpty() || valor.startsWith("total") || valor.startsWith("subtotal"));
+    }
+
     private List<Aba> lerXlsx(InputStream input) throws Exception {
         List<Aba> abas = new ArrayList<>();
-        try (Workbook workbook = WorkbookFactory.create(input)) {
+        try (Workbook workbook = WorkbookFactory.create(LinhasVazias.descartar(input))) {
             for (Sheet sheet : workbook) {
-                if (sheet.getLastRowNum() > LIMITE_LINHAS) throw new IllegalArgumentException("Limite de " + LIMITE_LINHAS + " linhas por aba");
+                // O Excel pode gravar linhas apenas formatadas ate o fim da aba; so conta ate a ultima com conteudo.
+                int ultima = ultimaComConteudo(sheet);
+                if (ultima > LIMITE_LINHAS) throw new IllegalArgumentException("Limite de " + LIMITE_LINHAS + " linhas por aba");
                 List<Map<Integer, String>> linhas = new ArrayList<>();
-                for (int i = 0; i <= sheet.getLastRowNum(); i++) {
+                for (int i = 0; i <= ultima; i++) {
                     Map<Integer, String> valores = new LinkedHashMap<>();
                     Row row = sheet.getRow(i);
                     if (row != null) for (Cell cell : row) {
@@ -92,7 +112,8 @@ public class LeitorPlanilhaVisitas {
                                     : BigDecimal.valueOf(cell.getNumericCellValue()).stripTrailingZeros().toPlainString();
                             case STRING -> cell.getStringCellValue();
                             case BLANK -> "";
-                            default -> throw new IllegalArgumentException("Celula invalida: " + cell.getAddress());
+                            // So recusa se estiver em uma linha de visita: formula de soma com erro nao impede a leitura.
+                            default -> CELULA_INVALIDA + cell.getAddress();
                         };
                         valores.put(cell.getColumnIndex(), valor.trim());
                     }
@@ -102,6 +123,19 @@ public class LeitorPlanilhaVisitas {
             }
         }
         return abas;
+    }
+
+    private static int ultimaComConteudo(Sheet sheet) {
+        int ultima = -1;
+        for (Row row : sheet) {
+            for (Cell cell : row) {
+                CellType tipo = cell.getCellType() == CellType.FORMULA ? cell.getCachedFormulaResultType() : cell.getCellType();
+                if (tipo == CellType.BLANK || tipo == CellType.STRING && cell.getStringCellValue().isBlank()) continue;
+                ultima = row.getRowNum();
+                break;
+            }
+        }
+        return ultima;
     }
 
     private List<Aba> lerBinario(InputStream input) throws Exception {
@@ -125,14 +159,21 @@ public class LeitorPlanilhaVisitas {
                     List<Map<Integer, String>> linhas = new ArrayList<>();
                     var handler = new XSSFSheetXMLHandler.SheetContentsHandler() {
                         private Map<Integer, String> atual;
+                        private int linha;
                         public void startRow(int rowNum) {
-                            if (rowNum > LIMITE_LINHAS) throw new IllegalArgumentException("Limite de " + LIMITE_LINHAS + " linhas por aba");
-                            while (linhas.size() <= rowNum) linhas.add(new LinkedHashMap<>());
-                            atual = linhas.get(rowNum);
+                            atual = null;
+                            linha = rowNum;
                         }
                         public void endRow(int rowNum) {}
                         public void cell(String ref, String value, XSSFComment comment) {
-                            atual.put((int) new CellReference(ref).getCol(), Objects.toString(value, "").trim());
+                            String texto = Objects.toString(value, "").trim();
+                            if (texto.isEmpty()) return;
+                            if (atual == null) {
+                                if (linha > LIMITE_LINHAS) throw new IllegalArgumentException("Limite de " + LIMITE_LINHAS + " linhas por aba");
+                                while (linhas.size() <= linha) linhas.add(new LinkedHashMap<>());
+                                atual = linhas.get(linha);
+                            }
+                            atual.put((int) new CellReference(ref).getCol(), texto);
                         }
                     };
                     new XSSFBSheetHandler(sheet, styles, null, strings, handler, formatter, false).parse();
@@ -153,6 +194,7 @@ public class LeitorPlanilhaVisitas {
             Map.entry("vl procedimento", "valor tot"),
             Map.entry("valor", "valor tot"),
             Map.entry("repasse", "vl. a repassar"),
+            Map.entry("vl repasse", "vl. a repassar"),
             Map.entry("convenio", "operadora"),
             Map.entry("nm paciente", "paciente"));
 
@@ -176,11 +218,23 @@ public class LeitorPlanilhaVisitas {
     }
 
 
+    // O layout alternativo (Nr atendimento, Dt procedimento...) tambem chega como producao medica.
+    private static final Map<String, String> APELIDOS_PRODUCAO_ALTERNATIVA = Map.of(
+            "nr atendimento", "Atendimento",
+            "dt procedimento", "Dt.",
+            "nm medico laudo", "Medico",
+            "nm paciente", "Paciente");
+
     // Exportacao de exames do sistema do hospital (Laudado por, Data execucao...) usada como producao:
     // sem a coluna Dt., a data de execucao identifica a visita e o medico que laudou, o profissional.
     private static Map<Integer, String> apelidarProducao(Map<Integer, String> cabecalho) {
         Set<String> rotulos = new HashSet<>();
         cabecalho.values().forEach(v -> rotulos.add(rotulo(v)));
+        if (!rotulos.contains("dt.") && layoutAlternativo(cabecalho)) {
+            Map<Integer, String> alternativo = new LinkedHashMap<>();
+            cabecalho.forEach((col, label) -> alternativo.put(col, APELIDOS_PRODUCAO_ALTERNATIVA.getOrDefault(rotulo(label), label)));
+            return alternativo;
+        }
         if (rotulos.contains("dt.") || !rotulos.contains("data execucao")) return cabecalho;
         boolean semMedico = !rotulos.contains("medico");
         String colunaMedico = rotulos.contains("laudado por") ? "laudado por" : "executado por";

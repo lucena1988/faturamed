@@ -17,9 +17,26 @@ RUN mvn package -DskipTests \
     || (echo "Nova tentativa em 60s" && sleep 60 && mvn package -DskipTests)
 
 FROM eclipse-temurin:25-jre
-# OCR local das folhas de producao (Tesseract + idioma portugues)
-RUN apt-get update && apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-por && rm -rf /var/lib/apt/lists/*
+# OCR local: RapidOCR (PP-OCRv5 Latin em ONNX CPU + zxing-cpp) como motor principal
+# e Tesseract como fallback automatico. Modelos pre-baixados no build (zero rede em producao).
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      tesseract-ocr \
+      tesseract-ocr-por \
+      python3 \
+      python3-venv \
+      libgl1 \
+      libglib2.0-0 \
+    && rm -rf /var/lib/apt/lists/* \
+    && python3 -m venv /opt/ocr-venv \
+    && /opt/ocr-venv/bin/pip install --no-cache-dir \
+      rapidocr \
+      onnxruntime \
+      opencv-python-headless \
+      pillow \
+      zxing-cpp
 WORKDIR /app
+COPY scripts/ocr_etiquetas.py /app/ocr_etiquetas.py
+RUN /opt/ocr-venv/bin/python /app/ocr_etiquetas.py --warmup
 COPY --from=build /app/target/faturamed-0.0.1-SNAPSHOT.jar app.jar
 EXPOSE 8080
 ENTRYPOINT ["java", "-jar", "app.jar"]

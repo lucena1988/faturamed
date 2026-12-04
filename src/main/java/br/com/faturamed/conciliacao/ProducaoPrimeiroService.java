@@ -105,7 +105,9 @@ public class ProducaoPrimeiroService {
             }
             var tipoDaLinha=tipoDe(tipo,linha.campos());
             if(anteriorId!=null) emAnalise++;
-            String competencia=competenciaDe(data);
+            // A competencia segue a liberacao do laudo, quando a planilha traz; a data da visita continua casando com o hospital.
+            String laudo=linha.campo("Data liberacao laudo");
+            String competencia=competenciaDe(laudo.isBlank()?data:LeitorPlanilhaVisitas.data(laudo,linha.numero()));
             competencias.merge(competencia,1,Integer::sum);
             novas.add(new Object[]{arquivoId,hospitalId,linha.numero(),atendimento,data,medico,medicoNome,json.writeValueAsString(linha.campos()),
                     competencia,anteriorId,anteriorId==null?"ORIGINAL":"EM_ANALISE",anteriorId==null?"PENDENTE":"EM_ANALISE",
