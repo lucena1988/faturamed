@@ -47,6 +47,62 @@ class LeitorPlanilhaVisitasTest {
         }
     }
 
+    @Test
+    @DisplayName("Linhas de soma no inicio ou no fim sao desconsideradas na producao e no hospital")
+    void desconsideraLinhasDeSoma() throws Exception {
+        var producao = ler(false, new String[][] {
+                {"", "", "", "28952.01"},
+                {"Atendimento", "Dt.", "Medico", "Valor"},
+                {"", "", "", "28952.01"},
+                {"123", "2026-06-18", "Medico A", "133.06"},
+                {"", "2026-06-19", "", "10"},
+                {"456", "", "", "10"},
+                {"", "", "", "28952.01"},
+                {"", "", "", ""},
+                {"", "", "", "1600"},
+                {"Total", "", "", "30552.01"}});
+        assertThat(producao).extracting(LeitorPlanilhaVisitas.Linha::numero).containsExactly(4, 5, 6);
+
+        var hospital = ler(true, new String[][] {
+                {"Atendimento", "Data Consumo", "Medico", "Cod Produto", "Valor Tot", "Vl. A Repassar", "Setor"},
+                {"", "", "", "", "200", "100", ""},
+                {"123", "2026-06-18", "Medico A", "10102019", "100", "50", "Faturado"},
+                {"", "", "SUBTOTAL", "", "100", "50", ""},
+                {"TOTAL GERAL", "", "", "", "100", "50", ""}});
+        assertThat(hospital).extracting(LeitorPlanilhaVisitas.Linha::numero).containsExactly(3);
+    }
+
+    @Test
+    @DisplayName("Formula de soma, mesmo com erro, nao impede a leitura; erro em linha de visita continua recusado")
+    void formulaDeSomaNaoImpedeALeitura() throws Exception {
+        try (var workbook = new XSSFWorkbook(); var output = new ByteArrayOutputStream()) {
+            var sheet = workbook.createSheet();
+            var cabecalho = sheet.createRow(0);
+            cabecalho.createCell(0).setCellValue("Atendimento");
+            cabecalho.createCell(1).setCellValue("Dt.");
+            cabecalho.createCell(2).setCellValue("Valor");
+            var visita = sheet.createRow(1);
+            visita.createCell(0).setCellValue("123");
+            visita.createCell(1).setCellValue("2026-06-18");
+            visita.createCell(2).setCellValue(133.06);
+            sheet.createRow(2).createCell(2).setCellFormula("SUM(C2:C2)");
+            sheet.createRow(3).createCell(2).setCellFormula("1/0");
+            workbook.getCreationHelper().createFormulaEvaluator().evaluateAll();
+            workbook.write(output);
+            var linhas = new LeitorPlanilhaVisitas().ler(new MockMultipartFile("producao", "medico.xlsx",
+                    "application/octet-stream", output.toByteArray()), false);
+            assertThat(linhas).extracting(LeitorPlanilhaVisitas.Linha::numero).containsExactly(2);
+
+            visita.createCell(2).setCellFormula("1/0");
+            workbook.getCreationHelper().createFormulaEvaluator().evaluateAll();
+            var comErro = new ByteArrayOutputStream();
+            workbook.write(comErro);
+            assertThatThrownBy(() -> new LeitorPlanilhaVisitas().ler(new MockMultipartFile("producao", "medico.xlsx",
+                    "application/octet-stream", comErro.toByteArray()), false))
+                    .isInstanceOf(IllegalArgumentException.class).hasMessage("Celula invalida: C2");
+        }
+    }
+
     private static String[][] planilhaDeProducao(int registros) {
         var linhas = new String[registros + 1][];
         linhas[0] = new String[] {"Atendimento", "Dt."};
