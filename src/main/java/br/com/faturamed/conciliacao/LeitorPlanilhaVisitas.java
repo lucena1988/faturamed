@@ -194,6 +194,7 @@ public class LeitorPlanilhaVisitas {
             Map.entry("vl procedimento", "valor tot"),
             Map.entry("valor", "valor tot"),
             Map.entry("repasse", "vl. a repassar"),
+            Map.entry("vl repasse", "vl. a repassar"),
             Map.entry("convenio", "operadora"),
             Map.entry("nm paciente", "paciente"));
 
@@ -217,11 +218,23 @@ public class LeitorPlanilhaVisitas {
     }
 
 
+    // O layout alternativo (Nr atendimento, Dt procedimento...) tambem chega como producao medica.
+    private static final Map<String, String> APELIDOS_PRODUCAO_ALTERNATIVA = Map.of(
+            "nr atendimento", "Atendimento",
+            "dt procedimento", "Dt.",
+            "nm medico laudo", "Medico",
+            "nm paciente", "Paciente");
+
     // Exportacao de exames do sistema do hospital (Laudado por, Data execucao...) usada como producao:
     // sem a coluna Dt., a data de execucao identifica a visita e o medico que laudou, o profissional.
     private static Map<Integer, String> apelidarProducao(Map<Integer, String> cabecalho) {
         Set<String> rotulos = new HashSet<>();
         cabecalho.values().forEach(v -> rotulos.add(rotulo(v)));
+        if (!rotulos.contains("dt.") && layoutAlternativo(cabecalho)) {
+            Map<Integer, String> alternativo = new LinkedHashMap<>();
+            cabecalho.forEach((col, label) -> alternativo.put(col, APELIDOS_PRODUCAO_ALTERNATIVA.getOrDefault(rotulo(label), label)));
+            return alternativo;
+        }
         if (rotulos.contains("dt.") || !rotulos.contains("data execucao")) return cabecalho;
         boolean semMedico = !rotulos.contains("medico");
         String colunaMedico = rotulos.contains("laudado por") ? "laudado por" : "executado por";
