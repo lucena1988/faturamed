@@ -125,7 +125,46 @@ class ProducaoPainelEControllerTest {
         c.extrair(new MockMultipartFile("arquivo", "a.png", "image/png", new byte[]{2}));
         verify(ocr).extrair(any(), eq("image/png"));
         when(ocr.disponivel()).thenReturn(true); when(ocr.motor()).thenReturn("tesseract");
-        assertThat(c.ocrStatus()).containsEntry("disponivel", true).containsEntry("motor", "tesseract");
+        assertThat(c.ocrStatus()).containsEntry("disponivel", true).containsEntry("motor", "tesseract").containsEntry("aceitaPdf", true);
+    }
+
+    @Test
+    void anexosMultiplosOcrComPdfEFeedbackFuncionam() throws Exception {
+        var c = controller();
+        var aprendizado = mock(AprendizadoOcrService.class);
+        ReflectionTestUtils.setField(c, "aprendizadoOcr", aprendizado);
+
+        var pdf = new MockMultipartFile("arquivo", "folha.pdf", "application/pdf", new byte[]{1, 2});
+        c.extrair(pdf, 10L);
+        verify(ocr).extrair(any(), eq("application/pdf"), eq(10L));
+
+        // PDF com content-type vazio detectado pela extensao .pdf
+        var pdfSemMime = new MockMultipartFile("arquivo", "scan.PDF", "", new byte[]{1});
+        c.extrair(pdfSemMime, null);
+        verify(ocr).extrair(any(), eq("application/pdf"));
+
+        var resumo = new ProducaoService.AnexoResumo(99L, 0, "folha.pdf", "application/pdf");
+        when(service.adicionarAnexo(eq(5L), eq("folha.pdf"), any(), eq("application/pdf"), eq("ana@x"))).thenReturn(resumo);
+        assertThat(c.adicionarAnexo(5L, pdf, ana)).isEqualTo(resumo);
+
+        when(service.listarAnexos(5L)).thenReturn(List.of(resumo));
+        assertThat(c.listarAnexos(5L)).containsExactly(resumo);
+
+        when(service.buscarAnexo(5L, 99L)).thenReturn(Map.of("arquivo", new byte[]{7}, "tipo", "application/pdf"));
+        var respAnexo = c.anexo(5L, 99L);
+        assertThat(respAnexo.getHeaders().getContentType()).isEqualTo(MediaType.APPLICATION_PDF);
+        verify(acessos).registrar("VIU_FOTO", "LOTE", 5L, "Anexo #99");
+
+        c.excluirAnexo(5L, 99L, ana);
+        verify(service).excluirAnexo(5L, 99L, "ana@x");
+
+        var fb = new AprendizadoOcrService.FeedbackOcr(5L, 10L, "rapidocr", 4, 4, 4, 0, 1, 2, 1200, List.of());
+        c.registrarFeedbackOcr(fb);
+        verify(aprendizado).registrarFeedback(fb);
+
+        var metricas = new AprendizadoOcrService.ResumoMetricas(1, 4, 4, 100.0, 3);
+        when(aprendizado.resumoMetricas(10L)).thenReturn(metricas);
+        assertThat(c.metricasOcr(10L)).isEqualTo(metricas);
     }
 
     // ------------------------------------------------------------------ registro de acesso (LGPD)

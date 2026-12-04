@@ -34,10 +34,13 @@ public class ProducaoService {
     public record Salvar(@Valid @NotNull Cabecalho cabecalho, @Valid @NotNull List<Item> itens) {}
     public record Duplicidade(String nrAtendimento, long loteId, LocalDate dataProducao, String hospital) {}
     public record Exame(long id, String nome, boolean ativo) {}
+    public record AnexoResumo(long id, int ordem, String nomeArquivo, String tipo) {}
 
     private final JdbcTemplate jdbc;
     private final HistoricoProducao historico;
     private final CriptografiaDados cripto;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private AprendizadoOcrService aprendizadoOcr;
     public ProducaoService(JdbcTemplate jdbc, HistoricoProducao historico, CriptografiaDados cripto) {
         this.jdbc = jdbc; this.historico = historico; this.cripto = cripto;
     }
@@ -180,6 +183,9 @@ public class ProducaoService {
                         + (problemas.size() > 10 ? " e mais " + (problemas.size() - 10) + " etiqueta(s)" : ""));
         }
         jdbc.update("update producao_lote set status=?,atualizado_em=now(),versao=versao+1 where id=?", s, id);
+        if ("CONFERIDO".equals(s) && aprendizadoOcr != null) {
+            aprendizadoOcr.aprenderDoLoteConferido(lote.hospitalId(), lote.itens());
+        }
         historico.lote(id, "CONFERIDO".equals(s) ? "CONFERIDA" : "REABERTA",
                 "CONFERIDO".equals(s) ? "Lote marcado como conferido (" + lote.itens().size() + " etiqueta(s))" : "Lote reaberto para edição", usuario);
         return buscar(id);
@@ -206,6 +212,55 @@ public class ProducaoService {
         Map<String, Object> foto = new HashMap<>(r.get(0));
         foto.put("foto", cripto.decifrarArquivo((byte[]) foto.get("foto")));
         return foto;
+    }
+
+    /** Anexa foto ou PDF criptografado ao lote (suporta varios arquivos por lote). */
+    @Transactional
+    public AnexoResumo adicionarAnexo(long loteId, String nomeArquivo, byte[] dados, String tipo, String usuario) {
+        Lote lote = buscar(loteId);
+        if ("ENVIADO".equals(lote.status())) throw new ConflitoRevisaoException("Lote ja enviado nao pode receber anexos");
+        Integer prox = jdbc.queryForObject("select coalesce(max(ordem), -1) + 1 from producao_lote_anexo where lote_id=?", Integer.class, loteId);
+        int ordem = prox == null ? 0 : prox;
+        String nome = nomeArquivo == null ? "" : nomeArquivo.trim();
+        if (nome.length() > 200) nome = nome.substring(0, 200);
+        byte[] cifrado = cripto.cifrarArquivo(dados);
+        long anexoId = jdbc.queryForObject(
+                "insert into producao_lote_anexo(lote_id, ordem, nome_arquivo, arquivo, tipo) values(?,?,?,?,?) returning id",
+                Long.class, loteId, ordem, nome, cifrado, tipo);
+        // Mantem producao_lote.foto preenchida com a primeira imagem para compatibilidade legada
+        if (!lote.temFoto() && tipo != null && tipo.startsWith("image/")) {
+            jdbc.update("update producao_lote set foto=?,foto_tipo=?,foto_removida_em=null where id=?", cifrado, tipo, loteId);
+        }
+        historico.lote(loteId, "FOTO", "Arquivo anexado: " + (nome.isEmpty() ? tipo : nome), usuario);
+        return new AnexoResumo(anexoId, ordem, nome, tipo);
+    }
+
+    @Transactional(readOnly = true)
+    public List<AnexoResumo> listarAnexos(long loteId) {
+        buscar(loteId);
+        return jdbc.query(
+                "select id, ordem, nome_arquivo, tipo from producao_lote_anexo where lote_id=? order by ordem, id",
+                (r, n) -> new AnexoResumo(r.getLong("id"), r.getInt("ordem"), r.getString("nome_arquivo"), r.getString("tipo")),
+                loteId);
+    }
+
+    @Transactional(readOnly = true)
+    public Map<String, Object> buscarAnexo(long loteId, long anexoId) {
+        List<Map<String, Object>> r = jdbc.queryForList(
+                "select arquivo, tipo, nome_arquivo from producao_lote_anexo where lote_id=? and id=?", loteId, anexoId);
+        if (r.isEmpty()) throw new RecursoNaoEncontradoException("Anexo nao encontrado");
+        Map<String, Object> m = new HashMap<>(r.get(0));
+        m.put("arquivo", cripto.decifrarArquivo((byte[]) m.get("arquivo")));
+        return m;
+    }
+
+    @Transactional
+    public void excluirAnexo(long loteId, long anexoId, String usuario) {
+        Lote lote = buscar(loteId);
+        if ("ENVIADO".equals(lote.status())) throw new ConflitoRevisaoException("Lote ja enviado nao pode ser alterado");
+        int removidos = jdbc.update("delete from producao_lote_anexo where lote_id=? and id=?", loteId, anexoId);
+        if (removidos == 0) throw new RecursoNaoEncontradoException("Anexo nao encontrado");
+        historico.lote(loteId, "FOTO", "Arquivo removido do lote", usuario);
     }
 
     @Transactional(readOnly = true)
