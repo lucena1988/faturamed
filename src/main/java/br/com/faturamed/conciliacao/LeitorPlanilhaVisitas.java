@@ -21,6 +21,7 @@ public class LeitorPlanilhaVisitas {
     public record Linha(int numero, Map<String, String> campos) {
         public String campo(String nome) { return campos.getOrDefault(normalizar(nome), ""); }
     }
+    private static final String CELULA_INVALIDA = "##celula-invalida##";
     private record Aba(String nome, List<Map<Integer, String>> linhas) {}
 
     public List<Linha> ler(MultipartFile arquivo, boolean hospital) {
@@ -56,6 +57,12 @@ public class LeitorPlanilhaVisitas {
                         cabecalho.forEach((col, label) -> {
                             if (!label.isBlank()) linha.put(normalizar(label), valores.getOrDefault(col, ""));
                         });
+                        if (linhaDeSoma(linha)) continue;
+                        for (String valor : valores.values()) {
+                            if (valor.startsWith(CELULA_INVALIDA)) {
+                                throw new IllegalArgumentException("Celula invalida: " + valor.substring(CELULA_INVALIDA.length()));
+                            }
+                        }
                         // Visita da producao sem atendimento aguarda o hospital e concilia por data e medico.
                         if (hospital && linha.getOrDefault("atendimento", "").isBlank()) {
                             throw new IllegalArgumentException("Atendimento ausente na linha " + (j + 1));
@@ -73,6 +80,17 @@ public class LeitorPlanilhaVisitas {
         } catch (Exception e) {
             throw new IllegalArgumentException("Nao foi possivel ler a planilha; confira o formato do arquivo", e);
         }
+    }
+
+    // Colunas que identificam uma visita; qualquer uma preenchida faz a linha ser tratada como registro.
+    private static final List<String> IDENTIFICAM_VISITA = List.of("atendimento", "dt.", "data consumo", "medico", "paciente",
+            "cod produto", "codigo procedimento", "cd procedimento", "codigo do procedimento",
+            "produto", "procedimento/mat-med", "procedimento", "ds procedimento", "descricao procedimento");
+
+    /** Linha de soma ou fechamento da planilha: so traz valores (ou o rotulo "Total"), sem nada que identifique visita. */
+    private static boolean linhaDeSoma(Map<String, String> linha) {
+        return IDENTIFICAM_VISITA.stream().map(coluna -> normalizar(linha.get(coluna)))
+                .allMatch(valor -> valor.isEmpty() || valor.startsWith("total") || valor.startsWith("subtotal"));
     }
 
     private List<Aba> lerXlsx(InputStream input) throws Exception {
@@ -94,7 +112,8 @@ public class LeitorPlanilhaVisitas {
                                     : BigDecimal.valueOf(cell.getNumericCellValue()).stripTrailingZeros().toPlainString();
                             case STRING -> cell.getStringCellValue();
                             case BLANK -> "";
-                            default -> throw new IllegalArgumentException("Celula invalida: " + cell.getAddress());
+                            // So recusa se estiver em uma linha de visita: formula de soma com erro nao impede a leitura.
+                            default -> CELULA_INVALIDA + cell.getAddress();
                         };
                         valores.put(cell.getColumnIndex(), valor.trim());
                     }
