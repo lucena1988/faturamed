@@ -45,6 +45,7 @@ class RotinasProducaoTest {
         when(jdbc.queryForList(contains("l.foto is not null"), eq(Long.class), eq(1))).thenReturn(List.of(3L), List.of());
         assertThat(r.descartarFotosVencidas()).isEqualTo(1);
         verify(jdbc).update(contains("foto=null"), eq(3L));
+        verify(jdbc).update(contains("delete from producao_lote_anexo"), eq(3L));
         verify(historico).lote(eq(3L), eq("FOTO_DESCARTADA"), contains("1 dias"), eq("sistema"));
         assertThat(r.descartarFotosVencidas()).isZero();
     }

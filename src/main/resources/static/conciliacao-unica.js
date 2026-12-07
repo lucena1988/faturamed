@@ -65,7 +65,7 @@
       for (const chave of Object.keys(SITUACOES)) {
         const linha = element('div'); linha.className = 'linha'; linha.append(element('span', SITUACOES[chave]), element('strong', dados[chave])); card.append(linha);
       }
-      const alternar = () => { find('competencia-filter').value = atual === comp ? '' : comp; renderCards(); renderVisits(); };
+      const alternar = () => { find('competencia-filter').value = atual === comp ? '' : comp; renderCards(); renderVisits(); renderFaturamento(); };
       card.addEventListener('click', alternar);
       card.addEventListener('keydown', event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); alternar(); } });
       find('comp-cards').append(card);
@@ -283,13 +283,22 @@
       vazio.className = 'muted'; caixa.append(vazio); return;
     }
     const registros = n => `${n} ${n === 1 ? 'registro' : 'registros'}`;
-    for (const f of faturamento) {
+    // Com uma competencia escolhida (card ou filtro), cada faturamento mostra somente os exames daquele mes.
+    const comp = find('competencia-filter').value;
+    const exibidos = !comp ? faturamento : faturamento.flatMap(f => f.meses.filter(m => m.mes === comp)
+      .map(m => ({...f, ...m, competencia: f.competencia, meses: [m]})));
+    if (!exibidos.length) {
+      const vazio = element('p', `Nenhum faturamento do hospital para exames de ${mesAno(comp)}.`);
+      vazio.className = 'muted'; caixa.append(vazio); return;
+    }
+    const doMes = comp ? ` de exames de ${mesAno(comp)}` : '';
+    for (const f of exibidos) {
       const card = element('div'); card.className = 'faturamento-card';
       const topo = element('div'); topo.className = 'faturamento-topo';
       const titulo = element('div'); titulo.append(element('h3', `Faturamento ${mesAno(f.competencia)}`));
-      const arquivo = element('span', `${f.nome} · ${registros(f.registros)}${f.modo === 'ATUALIZAR' ? ' · atualização' : ''}`); arquivo.className = 'muted'; titulo.append(arquivo);
+      const arquivo = element('span', `${f.nome} · ${registros(f.registros)}${doMes}${f.modo === 'ATUALIZAR' ? ' · atualização' : ''}`); arquivo.className = 'muted'; titulo.append(arquivo);
       const total = element('div'); total.className = 'faturamento-total';
-      total.append(element('strong', dinheiro(f.repasse)), element('span', 'Vl. A Repassar do arquivo'));
+      total.append(element('strong', dinheiro(f.repasse)), element('span', comp ? `Vl. A Repassar${doMes}` : 'Vl. A Repassar do arquivo'));
       topo.append(titulo, total); card.append(topo);
       const resumo = element('p', `Conciliado com produção: ${dinheiro(f.conciliadoRepasse)} (${registros(f.conciliadoRegistros)}) · Sem produção: ${dinheiro(f.semProducaoRepasse)} (${registros(f.semProducaoRegistros)})${f.outrosRegistros ? ` · Repetidos ou duplicados: ${dinheiro(f.outrosRepasse)} (${registros(f.outrosRegistros)})` : ''}`);
       resumo.className = 'muted'; card.append(resumo);
@@ -393,7 +402,7 @@
   document.querySelectorAll('.base-tabs [data-tab]').forEach(tab => tab.addEventListener('click', () => {
     document.querySelectorAll('.base-tabs [data-tab]').forEach(item => { item.setAttribute('aria-selected', String(item === tab)); find(item.dataset.tab).hidden = item !== tab; });
   }));
-  for (const id of ['competencia-filter', 'status', 'medico-filter', 'tipo-filter', 'search']) find(id).addEventListener('input', () => { renderCards(); renderVisits(); });
+  for (const id of ['competencia-filter', 'status', 'medico-filter', 'tipo-filter', 'search']) find(id).addEventListener('input', () => { renderCards(); renderVisits(); if (id === 'competencia-filter') renderFaturamento(); });
   find('hospital').addEventListener('change', () => load().catch(error => showMessage('error', error.message)));
   // Atualizar repete a conciliacao (idempotente), util se uma importacao foi interrompida.
   find('reload').addEventListener('click', async () => {

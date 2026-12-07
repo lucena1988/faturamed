@@ -62,6 +62,17 @@ class AjusteProducaoIntegracaoTest {
         return id("select id from producao_visita where hospital_id=? and decisao='EM_ANALISE'",hospital);
     }
 
+    @Test void competenciaSegueALiberacaoDoLaudoEAConciliacaoSegueADataDoExame() throws Exception {
+        producao.importar(hospital,ana,planilha(List.of(List.of("Atendimento","Data execução","Data liberação laudo"),
+                List.of("123","09/07/2026 10:20","17/06/2026 15:01"),List.of("124","2026-07-10",""))),usuario);
+        var junho=producao.visitas(hospital,"2026-06");
+        assertThat(junho).hasSize(1);
+        assertThat(junho.getFirst().get("data_visita").toString()).isEqualTo("2026-07-09");
+        assertThat(producao.visitas(hospital,"2026-07")).as("sem data de laudo vale a data do exame").hasSize(1);
+        unica.importarHospital(hospital,"2026-07","NOVO",null,hospital("123","2026-07-09"),usuario);
+        assertThat(producao.visitas(hospital,"2026-06").getFirst().get("situacao")).isEqualTo("PAGA");
+    }
+
     @Test void competenciaPodeSerCorrigidaERestauradaComHistorico() throws Exception {
         producao.importar(hospital,ana,producaoArquivo("123","2026-09-30","a"),usuario);
         long id=visitaId("2026-09");

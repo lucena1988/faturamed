@@ -14,7 +14,12 @@
     renderItens();
   }
   let duplicados = new Map();
-  let fotoPendente = null;
+  let fotosPendentes = []; // [{file, url, nome, tipo}]
+  let anexosSalvos = [];   // [{id, nomeArquivo, tipo, criadoEm}]
+  let legadoTemFoto = false;
+  let sessaoOcr = null;
+  const CAMPOS_APRENDIZADO = [['convenio', 'CONVENIO'], ['plano', 'PLANO'], ['procedimento', 'PROCEDIMENTO'], ['medicoSolicitante', 'MEDICO_SOLICITANTE']];
+  const CAMPOS_DIF = ['nrAtendimento', 'paciente', 'dataNascimento', 'prontuario', 'convenio', 'plano', 'carteirinha', 'guia', 'senha', 'procedimento', 'medicoSolicitante'];
   let exibirFaltas = false; // liga o destaque de problemas após a 1ª tentativa de conferir
   let medicos = [];
   let exames = [];
@@ -92,7 +97,7 @@
       <td>${l.status === 'ENVIADO' && l.fechamentoId ? `<a class="secondary-button pl-planilha" href="/api/producao/fechamentos/${Number(l.fechamentoId)}/planilha" title="Planilha do fechamento nº ${Number(l.fechamentoId)}">Planilha</a>` : ''}</td></tr>`).join('')
       : fmUi.vazio(10, p.toString()
         ? {titulo: 'Nenhum lote com esses filtros', texto: 'Ajuste o período, hospital ou status.', icone: 'busca'}
-        : {titulo: 'Nenhum lote lançado ainda', texto: 'Lance o primeiro lote com as etiquetas recebidas do hospital.', acao: '<button type="button" class="primary-button" data-novo-lote>+ Novo lote</button>'});
+        : {titulo: 'Nenhum lote lançado ainda', texto: 'Lance o primeiro lote com as etiquetas recebidas do hospital.'});
   }
 
   function renderCards(lotes, filtrado) {
@@ -112,22 +117,212 @@
       .replaceAll('<div class="fm-card" data-status', '<div class="fm-card clicavel" data-status').replaceAll('<div class="fm-card zerado" data-status', '<div class="fm-card zerado clicavel" data-status');
   }
 
-  function mostrar(view) { if (view === 'lista') sujo = false; $('#view-lista').hidden = view !== 'lista'; $('#view-lote').hidden = view !== 'lote'; msg(''); }
+  function mostrar(view) { fecharLightbox(); if (view === 'lista') sujo = false; $('#view-lista').hidden = view !== 'lista'; $('#view-lote').hidden = view !== 'lote'; msg(''); }
+
+  const pdfBlobCache = new Map(); // serverUrl -> blobUrl
+  function limparCachePdf() {
+    for (const u of pdfBlobCache.values()) URL.revokeObjectURL(u);
+    pdfBlobCache.clear();
+  }
+
+  function limparFotosPendentes() {
+    for (const p of fotosPendentes) if (p.url) URL.revokeObjectURL(p.url);
+    fotosPendentes = [];
+  }
+
+  let lightboxFotos = [];
+  let lightboxIdx = -1;
+  let lightboxReqId = 0;
+
+  function anexosDisponiveis() {
+    const lista = [];
+    for (const a of anexosSalvos) {
+      const ehPdf = a.tipo === 'application/pdf';
+      lista.push({
+        url: `/api/producao/lotes/${Number(lote.id)}/anexos/${Number(a.id)}`,
+        nome: a.nomeArquivo || (ehPdf ? 'documento.pdf' : 'foto'),
+        ehPdf
+      });
+    }
+    for (const p of fotosPendentes) {
+      const ehPdf = p.tipo === 'application/pdf';
+      lista.push({url: p.url, nome: p.nome || (ehPdf ? 'documento.pdf' : 'foto'), ehPdf});
+    }
+    if (!lista.length && legadoTemFoto && lote?.id) {
+      const src = $('#foto-preview').getAttribute('src') || `/api/producao/lotes/${Number(lote.id)}/foto`;
+      lista.push({url: src, nome: 'Foto da folha', ehPdf: false});
+    }
+    return lista;
+  }
+
+  async function resolverUrlPdf(url) {
+    if (url.startsWith('blob:')) return url;
+    if (pdfBlobCache.has(url)) return pdfBlobCache.get(url);
+    const r = await fetch(url);
+    if (!r.ok) throw new Error(`Não foi possível carregar o PDF (${r.status}).`);
+    const raw = await r.blob();
+    const blob = raw.type === 'application/pdf' ? raw : new Blob([raw], {type: 'application/pdf'});
+    const blobUrl = URL.createObjectURL(blob);
+    pdfBlobCache.set(url, blobUrl);
+    return blobUrl;
+  }
+
+  async function atualizarLightbox() {
+    const lb = $('#foto-lightbox');
+    const item = lightboxFotos[lightboxIdx];
+    if (!item) { fecharLightbox(); return; }
+    const reqId = ++lightboxReqId;
+    const img = $('#foto-lightbox-img');
+    const pdfWrap = $('#foto-lightbox-pdf-wrap');
+    const btnZoom = $('#foto-lightbox-zoom');
+    const btnAbrir = $('#foto-lightbox-abrir');
+    const contador = lightboxFotos.length > 1 ? ` (${lightboxIdx + 1}/${lightboxFotos.length})` : '';
+    $('#foto-lightbox-titulo').textContent = item.nome + contador;
+    lb.classList.remove('zoom');
+    btnZoom.textContent = 'Ampliar';
+    $('#foto-lightbox-prev').hidden = lightboxFotos.length <= 1;
+    $('#foto-lightbox-next').hidden = lightboxFotos.length <= 1;
+
+    if (item.ehPdf) {
+      img.hidden = true;
+      img.removeAttribute('src');
+      btnZoom.hidden = true;
+      btnAbrir.href = item.url;
+      btnAbrir.hidden = false;
+      pdfWrap.innerHTML = '';
+      pdfWrap.hidden = false;
+      try {
+        const pdfUrl = await resolverUrlPdf(item.url);
+        if (reqId !== lightboxReqId || lb.hidden) return;
+        const iframe = document.createElement('iframe');
+        iframe.className = 'prod-lightbox-pdf';
+        iframe.title = item.nome || 'Visualização do PDF';
+        iframe.src = pdfUrl;
+        pdfWrap.replaceChildren(iframe);
+      } catch (err) {
+        if (reqId !== lightboxReqId || lb.hidden) return;
+        msg(err.message || 'Não foi possível abrir o PDF no visualizador.', true);
+      }
+    } else {
+      pdfWrap.hidden = true;
+      pdfWrap.innerHTML = '';
+      btnAbrir.hidden = true;
+      btnAbrir.removeAttribute('href');
+      btnZoom.hidden = false;
+      img.hidden = false;
+      img.src = item.url;
+      img.alt = item.nome;
+    }
+  }
+
+  function abrirLightbox(url) {
+    lightboxFotos = anexosDisponiveis();
+    if (!lightboxFotos.length && url) lightboxFotos = [{url, nome: 'Foto da folha', ehPdf: false}];
+    lightboxIdx = Math.max(0, lightboxFotos.findIndex(f => f.url === url));
+    $('#foto-lightbox').hidden = false;
+    document.body.style.overflow = 'hidden';
+    atualizarLightbox();
+    $('#foto-lightbox-fechar').focus();
+  }
+
+  function fecharLightbox() {
+    const lb = $('#foto-lightbox');
+    if (!lb || lb.hidden) return;
+    lightboxReqId++;
+    lb.hidden = true;
+    lb.classList.remove('zoom');
+    const img = $('#foto-lightbox-img');
+    img.removeAttribute('src');
+    img.hidden = false;
+    const pdfWrap = $('#foto-lightbox-pdf-wrap');
+    pdfWrap.innerHTML = '';
+    pdfWrap.hidden = true;
+    document.body.style.overflow = '';
+    lightboxIdx = -1;
+  }
+
+  function alternarZoomLightbox() {
+    if (lightboxFotos[lightboxIdx]?.ehPdf) return;
+    const lb = $('#foto-lightbox');
+    const ativo = lb.classList.toggle('zoom');
+    $('#foto-lightbox-zoom').textContent = ativo ? 'Ajustar à tela' : 'Ampliar';
+  }
+
+  function navegarLightbox(delta) {
+    if (lightboxFotos.length <= 1) return;
+    lightboxIdx = (lightboxIdx + delta + lightboxFotos.length) % lightboxFotos.length;
+    atualizarLightbox();
+  }
+
+  function renderGaleria() {
+    const gal = $('#anexos-galeria');
+    const img = $('#foto-preview');
+    const bloqueado = lote?.status === 'ENVIADO';
+    const itensGal = [];
+
+    for (const a of anexosSalvos) {
+      const url = `/api/producao/lotes/${Number(lote.id)}/anexos/${Number(a.id)}`;
+      const ehPdf = a.tipo === 'application/pdf';
+      const nome = a.nomeArquivo || (ehPdf ? 'documento.pdf' : 'foto');
+      itensGal.push(`<div class="prod-anexo-card" data-anexo-salvo="${Number(a.id)}">` +
+        (ehPdf
+          ? `<button type="button" class="prod-anexo-pdf" data-ver-anexo data-url="${url}" title="Clique para visualizar PDF">PDF</button>`
+          : `<img src="${url}" alt="${esc(nome)}" data-ver-anexo data-url="${url}" title="Clique para ampliar">`) +
+        `<span class="prod-anexo-nome" title="${esc(nome)}">${esc(nome)}</span>` +
+        (bloqueado ? '' : `<button type="button" class="prod-anexo-remover" data-rem-salvo="${Number(a.id)}" title="Remover anexo" aria-label="Remover anexo">×</button>`) +
+        `</div>`);
+    }
+    fotosPendentes.forEach((p, idx) => {
+      const ehPdf = p.tipo === 'application/pdf';
+      itensGal.push(`<div class="prod-anexo-card" data-anexo-pend="${idx}">` +
+        (ehPdf
+          ? `<button type="button" class="prod-anexo-pdf" data-ver-anexo data-url="${p.url}" title="Clique para visualizar PDF">PDF</button>`
+          : `<img src="${p.url}" alt="${esc(p.nome)}" data-ver-anexo data-url="${p.url}" title="Clique para ampliar">`) +
+        `<span class="prod-anexo-nome" title="${esc(p.nome)}">${esc(p.nome)}</span>` +
+        (bloqueado ? '' : `<button type="button" class="prod-anexo-remover" data-rem-pend="${idx}" title="Remover anexo" aria-label="Remover anexo">×</button>`) +
+        `</div>`);
+    });
+
+    if (itensGal.length) {
+      gal.innerHTML = itensGal.join('');
+      gal.hidden = false;
+      img.hidden = true;
+      img.removeAttribute('src');
+    } else {
+      gal.innerHTML = '';
+      gal.hidden = true;
+      if (legadoTemFoto && lote?.id) {
+        if (img.hidden || !img.getAttribute('src')) {
+          img.src = `/api/producao/lotes/${Number(lote.id)}/foto?t=${Date.now()}`;
+          img.hidden = false;
+        }
+      } else {
+        img.hidden = true;
+        img.removeAttribute('src');
+      }
+    }
+  }
 
   async function abrir(id) {
+    fecharLightbox();
     const f = $('#cabecalho');
-    f.reset(); fotoPendente = null; $('#foto').value = ''; $('#aviso-dup').hidden = true;
+    f.reset(); limparFotosPendentes(); limparCachePdf(); anexosSalvos = []; legadoTemFoto = false; sessaoOcr = null;
+    $('#foto').value = ''; $('#aviso-dup').hidden = true; $('#ocr-aviso').textContent = '';
     exibirFaltas = false; mostrarProblemas([]);
     selMedicos.clear(); selExames.clear();
     const img = $('#foto-preview'); img.hidden = true; img.removeAttribute('src');
     if (id) {
-      const l = await api('/api/producao/lotes/' + id);
+      const [l, anexos] = await Promise.all([
+        api('/api/producao/lotes/' + id),
+        api('/api/producao/lotes/' + id + '/anexos').catch(() => [])
+      ]);
       lote = {id: l.id, versao: l.versao, status: l.status};
       for (const k of ['hospitalId', 'dataProducao', 'periodo', 'auxiliar', 'observacao']) f.elements[k].value = l[k] ?? '';
       l.medicoIds.forEach(m => selMedicos.add(m));
       l.exameIds.forEach(e => selExames.add(e));
       itens = l.itens;
-      if (l.temFoto) { img.src = `/api/producao/lotes/${l.id}/foto?t=${Date.now()}`; img.hidden = false; }
+      anexosSalvos = Array.isArray(anexos) ? anexos : [];
+      legadoTemFoto = !!l.temFoto && anexosSalvos.length === 0;
     } else {
       lote = null; itens = [];
       f.elements.dataProducao.value = new Date().toISOString().slice(0, 10);
@@ -156,7 +351,8 @@
   function guardarRascunho() {
     if (!sujo) return;
     const f = $('#cabecalho').elements;
-    const dados = {quando: Date.now(), versao: lote?.versao ?? 0, itens, medicos: [...selMedicos], exames: [...selExames],
+    const itensLimpos = itens.map(({_ocrOrig, ...resto}) => resto);
+    const dados = {quando: Date.now(), versao: lote?.versao ?? 0, itens: itensLimpos, medicos: [...selMedicos], exames: [...selExames],
       cabecalho: Object.fromEntries(['hospitalId', 'dataProducao', 'periodo', 'auxiliar', 'observacao'].map(k => [k, f[k].value]))};
     // rascunho fica so nesta aba (sessionStorage): some ao fechar o navegador e ao sair do sistema
     try { sessionStorage.setItem(chaveRascunho(lote?.id), JSON.stringify(dados)); } catch (_) {}
@@ -221,6 +417,7 @@
     $('#btn-enviar').hidden = true; // o envio acontece pelo Fechamento e envio
     $('#btn-reabrir').hidden = !lote || st === 'RASCUNHO';
     $('#btn-excluir').hidden = !lote || bloqueado;
+    renderGaleria();
     renderItens();
   }
 
@@ -309,36 +506,170 @@
     return achado ? achado.id : null;
   }
 
+  const FRASES_OCR = [
+    'Estou tentando ler estas etiquetas…',
+    'Decifrando essas etiquetas…',
+    'Acho que a impressora estava com o toner fraco nesse dia. Mas vai dar certo!',
+    'Caraca… colaram tudo torto! Vamos lá!',
+    'A enfermeira estava inspirada nesse dia, hein!',
+    'Nossa… esse paciente eu acho que já vi por aqui!',
+    'Passando a lupa no código de barras… calma que ele sai!',
+    'Conferindo se o número do atendimento não está tímido hoje…',
+    'Quem dobrou a folha bem em cima do nome do convênio? Brincadeira, já achei!',
+    'Ajeitando os óculos para ler a etiqueta lá do cantinho…',
+    'Respirando fundo e encarando essa pilha de etiquetas…',
+    'Esse plantão rendeu, hein? Quase terminando de ler!',
+    'Desvendando a arte moderna dessas etiquetas coladas na folha…',
+    'Separando atendimento por atendimento com carinho…',
+    'Se a impressora colaborou, o faturamento agradece!',
+    'Calma que o café ainda está quente — já já termino!',
+    'Checando se não escapou nenhum dígito da carteirinha…',
+    'Fazendo mágica para transformar foto de papel em tabela certinha…',
+    'Alinhando as etiquetas mentalmente… quase lá!',
+    'Lendo mais rápido que letra de receita médica… prometo!'
+  ];
+
+  function embaralhar(lista) {
+    const copia = lista.slice();
+    for (let i = copia.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [copia[i], copia[j]] = [copia[j], copia[i]];
+    }
+    return copia;
+  }
+
+  function iniciarCarregamentoOcr(progressoInicial) {
+    let fila = embaralhar(FRASES_OCR);
+    let pos = 0;
+    const fecharCubo = window.fmTatil?.carregando(fila[0]);
+    const caixa = document.querySelector('.tt-carregando > div');
+    const fraseEl = caixa?.querySelector('span:last-child');
+    let progEl = null;
+    if (fraseEl) {
+      fraseEl.classList.add('prod-ocr-frase');
+      progEl = document.createElement('small');
+      progEl.className = 'prod-ocr-progresso';
+      progEl.textContent = progressoInicial || '';
+      caixa.append(progEl);
+    }
+    let timerTroca = null;
+    const intervalo = setInterval(() => {
+      if (!fraseEl) return;
+      pos++;
+      if (pos >= fila.length) {
+        const ultima = fila[fila.length - 1];
+        fila = embaralhar(FRASES_OCR);
+        if (fila[0] === ultima && fila.length > 1) [fila[0], fila[1]] = [fila[1], fila[0]];
+        pos = 0;
+      }
+      const proxima = fila[pos];
+      fraseEl.classList.add('trocando');
+      timerTroca = setTimeout(() => {
+        fraseEl.textContent = proxima;
+        fraseEl.classList.remove('trocando');
+      }, 320);
+    }, 5000);
+    return {
+      progresso(txt) { if (progEl) progEl.textContent = txt || ''; },
+      fechar() {
+        clearInterval(intervalo);
+        clearTimeout(timerTroca);
+        fecharCubo?.();
+      }
+    };
+  }
+
   async function lerFoto(e) {
-    const arquivo = e.target.files[0];
-    if (!arquivo) return;
-    fotoPendente = arquivo;
-    const img = $('#foto-preview'); img.src = URL.createObjectURL(arquivo); img.hidden = false;
-    const fd = new FormData(); fd.append('arquivo', arquivo);
-    $('#ocr-aviso').textContent = 'Lendo etiquetas da foto… isso pode levar até um minuto.';
+    const arquivos = Array.from(e.target.files || []);
+    if (!arquivos.length) return;
+    for (const arquivo of arquivos) {
+      const tipo = arquivo.type || (arquivo.name?.toLowerCase().endsWith('.pdf') ? 'application/pdf' : 'image/jpeg');
+      const fonte = tipo === 'application/pdf' && arquivo.type !== 'application/pdf'
+        ? new Blob([arquivo], {type: 'application/pdf'})
+        : arquivo;
+      const url = URL.createObjectURL(fonte);
+      fotosPendentes.push({file: arquivo, url, nome: arquivo.name || 'anexo', tipo});
+    }
+    renderGaleria();
+
     const rotulo = $('#btn-foto');
     rotulo.classList.add('carregando');
-    rotulo.querySelector('span').textContent = 'Lendo foto…';
-    rotulo.querySelector('.fm-ico').replaceWith(Object.assign(document.createElement('span'), {className: 'fm-spinner'}));
+    rotulo.querySelector('.fm-ico')?.replaceWith(Object.assign(document.createElement('span'), {className: 'fm-spinner'}));
     $('#foto').disabled = true;
+
+    const hospitalId = $('#cabecalho').elements.hospitalId.value;
+    let totalLidas = 0, totalPend = 0, totalBarcodes = 0, totalCorrecoes = 0, totalTempo = 0;
+    let motor = '';
+    const erros = [];
+
     try {
-      const fecharCubo = window.fmTatil?.carregando('Lendo as etiquetas da foto…');
-      let r;
-      try { r = await api('/api/producao/ocr', {method: 'POST', body: fd}); } finally { fecharCubo?.(); }
-      preencherCabecalho(r.cabecalho);
-      for (const it of r.itens) it.exameId = sugerirExame(it.procedimento) || sugerirExame(r.cabecalho?.tipoAgenda);
-      itens.push(...r.itens);
-      const pend = r.itens.filter(i => i.pendenteRevisao).length;
-      $('#ocr-aviso').textContent = `${r.itens.length} etiqueta(s) lida(s)${pend ? `, ${pend} para revisar (amarelo)` : ''}. Confira com a foto antes de salvar.`;
+      const carregamento = iniciarCarregamentoOcr(
+        arquivos.length > 1 ? `Arquivo 1 de ${arquivos.length} · ${arquivos[0].name || 'arquivo'}` : (arquivos[0].name || ''));
+      try {
+        for (let idx = 0; idx < arquivos.length; idx++) {
+          const arquivo = arquivos[idx];
+          const progresso = arquivos.length > 1 ? ` (${idx + 1}/${arquivos.length})` : '';
+          rotulo.querySelector('span').textContent = `Lendo${progresso}…`;
+          $('#ocr-aviso').textContent = `Lendo ${arquivo.name || 'arquivo'}${progresso}…`;
+          carregamento.progresso(
+            arquivos.length > 1 ? `Arquivo ${idx + 1} de ${arquivos.length} · ${arquivo.name || 'arquivo'}` : (arquivo.name || ''));
+          const fd = new FormData();
+          fd.append('arquivo', arquivo);
+          if (hospitalId) fd.append('hospitalId', hospitalId);
+          try {
+            const r = await api('/api/producao/ocr', {method: 'POST', body: fd});
+            preencherCabecalho(r.cabecalho);
+            const lidos = Array.isArray(r.itens) ? r.itens : [];
+            for (const it of lidos) {
+              it.exameId = sugerirExame(it.procedimento) || sugerirExame(r.cabecalho?.tipoAgenda);
+              it._ocrOrig = Object.fromEntries(CAMPOS_DIF.map(c => [c, String(it[c] || '').trim()]));
+            }
+            itens.push(...lidos);
+            totalLidas += lidos.length;
+            totalPend += lidos.filter(i => i.pendenteRevisao).length;
+            if (r.metadados) {
+              if (r.metadados.motor) motor = r.metadados.motor;
+              totalBarcodes += Number(r.metadados.barcodesLidos || 0);
+              totalCorrecoes += Number(r.metadados.correcoesAutomaticas || 0);
+              totalTempo += Number(r.metadados.tempoMs || 0);
+            }
+          } catch (err) {
+            erros.push(`${arquivo.name || 'arquivo'}: ${err.message}`);
+          }
+        }
+      } finally {
+        carregamento.fechar();
+      }
+
+      if (totalLidas > 0) {
+        if (!sessaoOcr) sessaoOcr = {motor, etiquetasLidas: 0, barcodesLidos: 0, correcoesAutomaticas: 0, tempoMs: 0};
+        if (motor) sessaoOcr.motor = motor;
+        sessaoOcr.etiquetasLidas += totalLidas;
+        sessaoOcr.barcodesLidos += totalBarcodes;
+        sessaoOcr.correcoesAutomaticas += totalCorrecoes;
+        sessaoOcr.tempoMs += totalTempo;
+        marcarSujo();
+      }
+
+      const detalhes = [];
+      if (totalPend) detalhes.push(`${totalPend} para revisar (amarelo)`);
+      if (totalBarcodes) detalhes.push(`${totalBarcodes} código(s) de barras`);
+      if (totalCorrecoes) detalhes.push(`${totalCorrecoes} ajuste(s) automático(s)`);
+      if (totalTempo > 0) detalhes.push(`${(totalTempo / 1000).toFixed(1)}s`);
+      const sufixo = detalhes.length ? ` · ${detalhes.join(' · ')}` : '';
+      if (erros.length && !totalLidas) {
+        $('#ocr-aviso').textContent = erros.join(' | ') + ' Você pode digitar as etiquetas ao lado.';
+        msg(erros[0], true);
+      } else {
+        $('#ocr-aviso').textContent = `${totalLidas} etiqueta(s) lida(s)${arquivos.length > 1 ? ` em ${arquivos.length} arquivo(s)` : ''}${sufixo}.${erros.length ? ' Erros: ' + erros.join('; ') : ' Confira antes de salvar.'}`;
+        if (erros.length) msg(erros[0], true);
+      }
       await verificarDuplicidades();
-    } catch (err) {
-      $('#ocr-aviso').textContent = err.message + ' Você pode digitar as etiquetas ao lado.';
-      msg(err.message, true);
     } finally {
       rotulo.classList.remove('carregando');
       rotulo.querySelector('.fm-spinner')?.insertAdjacentHTML('afterend', fmUi.icone('camera'));
       rotulo.querySelector('.fm-spinner')?.remove();
-      rotulo.querySelector('span').textContent = 'Ler foto da folha';
+      rotulo.querySelector('span').textContent = 'Ler fotos ou PDF';
       $('#foto').disabled = false;
       $('#foto').value = '';
     }
@@ -363,6 +694,47 @@
     renderMedicos(); renderExames();
   }
 
+  async function enviarFeedbackOcr(loteId, hospitalId, itensSnapshot) {
+    if (!sessaoOcr || !sessaoOcr.etiquetasLidas) return;
+    const snapshot = sessaoOcr;
+    sessaoOcr = null;
+    let semAjuste = 0, camposCorrigidos = 0;
+    const correcoes = [];
+    for (const it of itensSnapshot) {
+      if (!it._ocrOrig) continue;
+      let mudouItem = false;
+      for (const c of CAMPOS_DIF) {
+        const antes = it._ocrOrig[c] || '';
+        const depois = String(it[c] || '').trim();
+        if (antes !== depois) { mudouItem = true; camposCorrigidos++; }
+      }
+      if (!mudouItem) semAjuste++;
+      // Apenas campos estruturais (zero PII de paciente) vao para o dicionario aprendido
+      for (const [prop, campo] of CAMPOS_APRENDIZADO) {
+        const antes = it._ocrOrig[prop] || '';
+        const depois = String(it[prop] || '').trim();
+        if (antes && depois && antes !== depois) {
+          correcoes.push({campo, origem: antes, correto: depois});
+        }
+      }
+    }
+    try {
+      await api('/api/producao/ocr/feedback', json('POST', {
+        loteId,
+        hospitalId: hospitalId || null,
+        motor: snapshot.motor || '',
+        etiquetasLidas: snapshot.etiquetasLidas,
+        etiquetasFinais: itensSnapshot.length,
+        etiquetasSemAjuste: semAjuste,
+        camposCorrigidos,
+        barcodesLidos: snapshot.barcodesLidos,
+        correcoesAutomaticas: snapshot.correcoesAutomaticas,
+        tempoMs: snapshot.tempoMs,
+        correcoes
+      }));
+    } catch (_) { /* telemetria/aprendizado e best-effort e nunca bloqueia o salvamento */ }
+  }
+
   async function salvar() {
     const f = $('#cabecalho');
     if (!f.reportValidity()) return null;
@@ -370,14 +742,23 @@
     const semNr = itens.findIndex(i => !i.nrAtendimento);
     if (semNr >= 0) { msg(`Etiqueta ${semNr + 1} está sem nº de atendimento.`, true); return null; }
     const c = Object.fromEntries(new FormData(f));
-    const corpo = {cabecalho: {...c, hospitalId: +c.hospitalId, medicoIds: [...selMedicos], exameIds: [...selExames], versao: lote?.versao ?? 0}, itens};
+    const itensSnapshot = itens.slice();
+    const itensLimpos = itens.map(({_ocrOrig, ...resto}) => resto);
+    const corpo = {cabecalho: {...c, hospitalId: +c.hospitalId, medicoIds: [...selMedicos], exameIds: [...selExames], versao: lote?.versao ?? 0}, itens: itensLimpos};
     const l = await api(lote ? `/api/producao/lotes/${lote.id}` : '/api/producao/lotes', json(lote ? 'PUT' : 'POST', corpo));
     lote = {id: l.id, versao: l.versao, status: l.status};
-    if (fotoPendente) {
-      const fd = new FormData(); fd.append('arquivo', fotoPendente);
-      await api(`/api/producao/lotes/${l.id}/foto`, {method: 'POST', body: fd});
-      fotoPendente = null;
+    if (fotosPendentes.length) {
+      const novos = [];
+      for (const p of fotosPendentes) {
+        const fd = new FormData(); fd.append('arquivo', p.file);
+        const salvo = await api(`/api/producao/lotes/${l.id}/anexos`, {method: 'POST', body: fd});
+        if (salvo) novos.push(salvo);
+      }
+      anexosSalvos.push(...novos);
+      limparFotosPendentes();
+      legadoTemFoto = false;
     }
+    enviarFeedbackOcr(l.id, +c.hospitalId, itensSnapshot);
     itens = l.itens;
     atualizarEstado();
     descartarRascunho(null);
@@ -489,7 +870,46 @@
   $('#view-lote').addEventListener('click', e => { if (e.target.closest('[data-remover], [data-ok], [data-revisar-todas]')) marcarSujo(); });
   $('#rapido').addEventListener('submit', proteger(adicionarRapido));
   $('#foto').addEventListener('change', proteger(lerFoto));
-  $('#foto-preview').addEventListener('click', e => e.target.classList.toggle('ampliada'));
+  $('#foto-preview').addEventListener('click', e => abrirLightbox(e.target.getAttribute('src')));
+  $('#foto-lightbox-fechar').addEventListener('click', fecharLightbox);
+  $('#foto-lightbox-zoom').addEventListener('click', alternarZoomLightbox);
+  $('#foto-lightbox-img').addEventListener('click', alternarZoomLightbox);
+  $('#foto-lightbox-prev').addEventListener('click', () => navegarLightbox(-1));
+  $('#foto-lightbox-next').addEventListener('click', () => navegarLightbox(1));
+  $('#foto-lightbox-palco').addEventListener('click', e => { if (e.target === e.currentTarget) fecharLightbox(); });
+  $('#foto-lightbox').addEventListener('click', e => { if (e.target === e.currentTarget) fecharLightbox(); });
+  window.addEventListener('keydown', e => {
+    if ($('#foto-lightbox').hidden) return;
+    if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); fecharLightbox(); }
+    else if (e.key === 'ArrowLeft') { e.preventDefault(); navegarLightbox(-1); }
+    else if (e.key === 'ArrowRight') { e.preventDefault(); navegarLightbox(1); }
+  }, true);
+  $('#anexos-galeria').addEventListener('click', proteger(async e => {
+    const ver = e.target.closest('[data-ver-anexo]');
+    if (ver) {
+      abrirLightbox(ver.dataset.url || ver.getAttribute('src'));
+      return;
+    }
+    const remPend = e.target.closest('[data-rem-pend]');
+    if (remPend) {
+      const idx = +remPend.dataset.remPend;
+      const removido = fotosPendentes.splice(idx, 1)[0];
+      if (removido?.url) URL.revokeObjectURL(removido.url);
+      renderGaleria();
+      return;
+    }
+    const remSalvo = e.target.closest('[data-rem-salvo]');
+    if (remSalvo && lote?.id) {
+      const anexoId = +remSalvo.dataset.remSalvo;
+      if (!(await fmUi.confirmar({titulo: 'Remover anexo?', texto: 'O arquivo será excluído deste lote.', confirmar: 'Remover', perigo: true}))) return;
+      await api(`/api/producao/lotes/${lote.id}/anexos/${anexoId}`, {method: 'DELETE'});
+      const urlAnexo = `/api/producao/lotes/${Number(lote.id)}/anexos/${anexoId}`;
+      if (pdfBlobCache.has(urlAnexo)) { URL.revokeObjectURL(pdfBlobCache.get(urlAnexo)); pdfBlobCache.delete(urlAnexo); }
+      anexosSalvos = anexosSalvos.filter(a => a.id !== anexoId);
+      renderGaleria();
+      msg('Anexo removido.');
+    }
+  }));
   $('#itens').addEventListener('input', e => {
     const tr = e.target.closest('tr[data-i]'); if (!tr || !e.target.dataset.campo) return;
     itens[+tr.dataset.i][e.target.dataset.campo] = e.target.value;
@@ -582,7 +1002,7 @@
     if (['status', 'hospitalId', 'medicoId', 'exameId'].some(k => params.get(k))) await listar();
     const folha = params.get('folha');
     if (folha) await abrir(+folha);
-    if (!ocr.disponivel) $('#ocr-aviso').textContent = 'Leitura automática desligada: o Tesseract não está instalado no servidor. Lance as etiquetas manualmente.';
+    if (!ocr.disponivel) $('#ocr-aviso').textContent = 'Leitura automática desligada no servidor (nenhum motor OCR disponível). Lance as etiquetas manualmente.';
     await listar();
   })();
 })();

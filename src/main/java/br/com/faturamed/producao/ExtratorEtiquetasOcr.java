@@ -4,20 +4,44 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.net.URI;
 import java.net.http.*;
 import java.time.Duration;
 import java.util.*;
+import javax.imageio.ImageIO;
+import org.apache.pdfbox.Loader;
+import org.apache.pdfbox.pdmodel.PDDocument;
+import org.apache.pdfbox.rendering.ImageType;
+import org.apache.pdfbox.rendering.PDFRenderer;
+import org.apache.pdfbox.text.PDFTextStripper;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 /**
- * Extrai as etiquetas de atendimento de uma foto de folha de producao usando a API de visao do Claude.
- * Sem chave configurada (ANTHROPIC_API_KEY) o recurso fica indisponivel e o operador digita manualmente.
+ * Orquestrador de leitura automatica de etiquetas de producao medica.
+ *
+ * Motores suportados (faturamed.ocr.motor):
+ *  - "auto" (padrao): usa RapidOCR local (PP-OCRv5 Latin + codigo de barras) se disponivel,
+ *    com fallback automatico para Tesseract local ou API Claude (quando configurada).
+ *  - "rapidocr" / "tesseract" / "claude": forca um motor especifico.
+ *
+ * Suporta imagens (JPG, PNG, WEBP, GIF) e PDFs multipagina (texto nativo ou renderizacao via PDFBox),
+ * aplicando ao final a camada local de aprendizado continuo (AprendizadoOcrService).
  */
 @Component
 public class ExtratorEtiquetasOcr {
-    public record Resultado(List<ProducaoService.Item> itens, Cabecalho cabecalho) {}
+    private static final int MAX_PAGINAS_PDF = 20;
+
+    public record Metadados(String motor, int paginas, int barcodesLidos, int correcoesAutomaticas, long tempoMs) {}
+    public record Resultado(List<ProducaoService.Item> itens, Cabecalho cabecalho, Metadados metadados) {
+        public Resultado(List<ProducaoService.Item> itens, Cabecalho cabecalho) {
+            this(itens, cabecalho, new Metadados("", 1, 0, 0, 0));
+        }
+    }
     public record Cabecalho(String dataProducao, String medico, String periodo, String tipoAgenda, String auxiliar) {}
 
     static final String[] CAMPOS = {"nrAtendimento", "dataHoraAtendimento", "paciente", "prontuario", "dataNascimento", "filiacao",
@@ -42,28 +66,141 @@ public class ExtratorEtiquetasOcr {
     private final String chave;
     private final String modelo;
     private final String url;
-    private final String motor;
+    private final String motorConfigurado;
     private final LeitorTesseract tesseract;
+    private final LeitorRapidOcr rapidOcr;
+    private final AprendizadoOcrService aprendizado;
 
-    public ExtratorEtiquetasOcr(@Value("${faturamed.ocr.api-key:${ANTHROPIC_API_KEY:}}") String chave,
-            @Value("${faturamed.ocr.modelo:claude-sonnet-5-5}") String modelo,
+    public ExtratorEtiquetasOcr(String chave, String modelo, String url, String motor, LeitorTesseract tesseract) {
+        this(chave, modelo, url, motor, tesseract, null, null);
+    }
+
+    @Autowired
+    public ExtratorEtiquetasOcr(
+            @Value("${faturamed.ocr.api-key:${ANTHROPIC_API_KEY:}}") String chave,
+            @Value("${faturamed.ocr.modelo:claude-sonnet-4-5-20250929}") String modelo,
             @Value("${faturamed.ocr.url:https://api.anthropic.com/v1/messages}") String url,
-            @Value("${faturamed.ocr.motor:tesseract}") String motor, LeitorTesseract tesseract) {
+            @Value("${faturamed.ocr.motor:auto}") String motor,
+            LeitorTesseract tesseract,
+            @Autowired(required = false) LeitorRapidOcr rapidOcr,
+            @Autowired(required = false) AprendizadoOcrService aprendizado) {
         this.chave = chave == null ? "" : chave.trim();
         this.modelo = modelo;
         this.url = url;
-        this.motor = motor == null ? "tesseract" : motor.trim().toLowerCase(java.util.Locale.ROOT);
+        this.motorConfigurado = motor == null ? "auto" : motor.trim().toLowerCase(Locale.ROOT);
         this.tesseract = tesseract;
+        this.rapidOcr = rapidOcr;
+        this.aprendizado = aprendizado;
     }
 
-    /** Motor ativo: "tesseract" (local, padrao) ou "claude" (exige chave de API). */
-    public String motor() { return usaClaude() ? "claude" : "tesseract"; }
-    private boolean usaClaude() { return "claude".equals(motor) && !chave.isEmpty(); }
+    /** Motor ativo efetivo: "rapidocr", "tesseract" ou "claude". */
+    public String motor() {
+        if ("claude".equals(motorConfigurado) && !chave.isEmpty()) return "claude";
+        if ("tesseract".equals(motorConfigurado)) return "tesseract";
+        if ("rapidocr".equals(motorConfigurado)) return "rapidocr";
+        if (rapidOcr != null && rapidOcr.disponivel()) return "rapidocr";
+        if (tesseract != null && tesseract.disponivel()) return "tesseract";
+        if (!chave.isEmpty()) return "claude";
+        return "rapidocr";
+    }
 
-    public boolean disponivel() { return usaClaude() || tesseract.disponivel(); }
+    public boolean disponivel() {
+        return switch (motor()) {
+            case "claude" -> !chave.isEmpty();
+            case "rapidocr" -> rapidOcr != null && rapidOcr.disponivel();
+            default -> tesseract != null && tesseract.disponivel();
+        };
+    }
 
-    public Resultado extrair(byte[] imagem, String tipo) {
-        if (!usaClaude()) return new Resultado(InterpretadorEtiquetas.interpretar(tesseract.ler(imagem)), null);
+    public Resultado extrair(byte[] conteudo, String tipo) {
+        return extrair(conteudo, tipo, null);
+    }
+
+    public Resultado extrair(byte[] conteudo, String tipo, Long hospitalId) {
+        long inicio = System.currentTimeMillis();
+        String tipoNorm = tipo == null ? "" : tipo.trim().toLowerCase(Locale.ROOT);
+        Resultado bruto = "application/pdf".equals(tipoNorm)
+                ? extrairPdf(conteudo)
+                : extrairImagem(conteudo, tipoNorm);
+
+        List<ProducaoService.Item> itens = bruto.itens();
+        int correcoes = 0;
+        if (aprendizado != null && !itens.isEmpty()) {
+            var aplicado = aprendizado.aplicar(hospitalId, itens);
+            itens = aplicado.itens();
+            correcoes = aplicado.correcoesAplicadas();
+        }
+        long tempoMs = System.currentTimeMillis() - inicio;
+        Metadados m = bruto.metadados();
+        return new Resultado(itens, bruto.cabecalho(),
+                new Metadados(m.motor(), m.paginas(), m.barcodesLidos(), correcoes, tempoMs));
+    }
+
+    private Resultado extrairPdf(byte[] pdfBytes) {
+        try (PDDocument doc = Loader.loadPDF(pdfBytes)) {
+            int totalPaginas = doc.getNumberOfPages();
+            if (totalPaginas == 0) throw new IllegalArgumentException("PDF sem paginas");
+            if (totalPaginas > MAX_PAGINAS_PDF) {
+                throw new IllegalArgumentException("PDF com mais de " + MAX_PAGINAS_PDF + " paginas. Envie arquivos menores");
+            }
+            List<ProducaoService.Item> todos = new ArrayList<>();
+            Cabecalho primeiroCab = null;
+            int barcodes = 0;
+            String motorUsado = motor();
+            PDFTextStripper stripper = new PDFTextStripper();
+            PDFRenderer renderer = new PDFRenderer(doc);
+
+            for (int p = 1; p <= totalPaginas; p++) {
+                stripper.setStartPage(p);
+                stripper.setEndPage(p);
+                String textoNativo = stripper.getText(doc);
+                List<ProducaoService.Item> nativos = textoNativo == null ? List.of() : InterpretadorEtiquetas.interpretar(textoNativo);
+                if (!nativos.isEmpty()) {
+                    todos.addAll(nativos);
+                    if (totalPaginas == 1) motorUsado = "pdf-texto";
+                    continue;
+                }
+                BufferedImage paginaImg = renderer.renderImageWithDPI(p - 1, 240, ImageType.RGB);
+                ByteArrayOutputStream png = new ByteArrayOutputStream();
+                ImageIO.write(paginaImg, "png", png);
+                Resultado r = extrairImagem(png.toByteArray(), "image/png");
+                todos.addAll(r.itens());
+                if (primeiroCab == null && r.cabecalho() != null) primeiroCab = r.cabecalho();
+                barcodes += r.metadados().barcodesLidos();
+                motorUsado = r.metadados().motor();
+            }
+            return new Resultado(todos, primeiroCab, new Metadados(motorUsado, totalPaginas, barcodes, 0, 0));
+        } catch (IllegalArgumentException e) {
+            throw e;
+        } catch (IOException e) {
+            throw new IllegalArgumentException("Nao foi possivel abrir o PDF enviado");
+        }
+    }
+
+    private Resultado extrairImagem(byte[] imagem, String tipo) {
+        String ativo = motor();
+        if ("rapidocr".equals(ativo)) {
+            if (rapidOcr == null || !rapidOcr.disponivel()) {
+                throw new IllegalArgumentException("Motor RapidOCR nao disponivel no servidor. Lance as etiquetas manualmente");
+            }
+            var leitura = rapidOcr.ler(imagem, extensaoPorTipo(tipo));
+            var esp = InterpretadorEtiquetasEspacial.interpretar(leitura);
+            return new Resultado(esp.itens(), esp.cabecalho(), new Metadados("rapidocr", 1, esp.barcodesConfirmados(), 0, 0));
+        }
+        if ("tesseract".equals(ativo)) {
+            if (tesseract == null) {
+                throw new IllegalArgumentException("Tesseract nao encontrado no servidor. Lance as etiquetas manualmente");
+            }
+            return new Resultado(InterpretadorEtiquetas.interpretar(tesseract.ler(imagem)), null,
+                    new Metadados("tesseract", 1, 0, 0, 0));
+        }
+        return extrairComClaude(imagem, tipo);
+    }
+
+    private Resultado extrairComClaude(byte[] imagem, String tipo) {
+        if (chave.isEmpty()) {
+            throw new IllegalArgumentException("Chave de API do OCR nao configurada. Lance os itens manualmente");
+        }
         try {
             HttpResponse<String> resposta = http.send(HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(120))
                     .header("x-api-key", chave).header("anthropic-version", "2023-06-01").header("content-type", "application/json")
@@ -71,13 +208,23 @@ public class ExtratorEtiquetasOcr {
                     HttpResponse.BodyHandlers.ofString());
             if (resposta.statusCode() / 100 != 2)
                 throw new IllegalArgumentException("Falha na leitura automatica (HTTP " + resposta.statusCode() + "). Lance os itens manualmente");
-            return interpretar(json.readTree(resposta.body()));
+            Resultado r = interpretar(json.readTree(resposta.body()));
+            return new Resultado(r.itens(), r.cabecalho(), new Metadados("claude", 1, 0, 0, 0));
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new IllegalArgumentException("Leitura automatica interrompida");
-        } catch (java.io.IOException e) {
+        } catch (IOException e) {
             throw new IllegalArgumentException("Nao foi possivel contatar o servico de leitura automatica. Lance os itens manualmente");
         }
+    }
+
+    private static String extensaoPorTipo(String tipo) {
+        return switch (tipo) {
+            case "image/jpeg" -> ".jpg";
+            case "image/webp" -> ".webp";
+            case "image/gif" -> ".gif";
+            default -> ".png";
+        };
     }
 
     private ObjectNode requisicao(byte[] imagem, String tipo) {
