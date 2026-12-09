@@ -1,5 +1,6 @@
 package br.com.faturamed.inicio;
 
+import br.com.faturamed.conciliacao.ConciliacaoUnicaService;
 import br.com.faturamed.conciliacao.ConciliadorVisitas;
 import br.com.faturamed.conciliacao.RevisaoVisitasService;
 import java.util.LinkedHashMap;
@@ -17,7 +18,10 @@ import org.springframework.web.bind.annotation.RestController;
 public class InicioController {
     private final JdbcTemplate jdbc;
     private final RevisaoVisitasService revisoes;
-    public InicioController(JdbcTemplate jdbc, RevisaoVisitasService revisoes) { this.jdbc = jdbc; this.revisoes = revisoes; }
+    private final ConciliacaoUnicaService conciliacao;
+    public InicioController(JdbcTemplate jdbc, RevisaoVisitasService revisoes, ConciliacaoUnicaService conciliacao) {
+        this.jdbc = jdbc; this.revisoes = revisoes; this.conciliacao = conciliacao;
+    }
 
     /**
      * Periodo informado na tela como numero + unidade: "30m" (minutos), "2h" (horas) ou "15d" (dias).
@@ -76,15 +80,16 @@ public class InicioController {
         return r;
     }
 
-    /** Situacao do procedimento no Fechamento Faturado (precisa de v = visita e b = vinculo). */
-    private static final String SITUACAO_FF = """
-            case when v.decisao = 'EM_ANALISE'
-                   or exists (select 1 from visita_base_hospitalar r where r.anterior_id = v.id and r.decisao = 'EM_ANALISE') then 'divergente'
-                 when b.visita_id is not null and coalesce(
-                   (select depois->>'status' from revisao_visita where conciliacao_id = b.relatorio_id and linha_medico = b.linha_producao order by id desc limit 1),
-                   (select item->>'status' from conciliacao_visitas c, jsonb_array_elements(c.relatorio->'visitas') item
-                     where c.id = b.relatorio_id and (item->>'linhaMedico')::integer = b.linha_producao)) = 'DIVERGENTE' then 'divergente'
-                 when b.visita_id is not null then 'conciliado'
+    /**
+     * Situacao do procedimento, a mesma do modulo Fechamento Faturado (ConciliacaoUnicaService.faturamento):
+     * decisao diferente de ORIGINAL/VISITA_DISTINTA vai para "outros"; com producao, reserva ou vinculo e "conciliado";
+     * o resto aguarda producao.
+     */
+    static final String SITUACAO_FF = """
+            case when v.decisao not in ('ORIGINAL','VISITA_DISTINTA') then 'outros'
+                 when exists (select 1 from producao_visita p where p.hospital_visita_id = v.id)
+                   or exists (select 1 from reserva_base_hospitalar r where r.visita_id = v.id)
+                   or exists (select 1 from vinculo_base_hospitalar b where b.visita_id = v.id) then 'conciliado'
                  else 'aguardando' end""";
 
     /**
@@ -107,9 +112,9 @@ public class InicioController {
             filtro.append(" and regexp_replace(trim(coalesce(v.campos->>'cod produto','')), '^([0-9]+)\\.0+$', '\\1') = ?");
             args.add(ex.substring(4).trim());
         }
-        String validos = "from visita_base_hospitalar v join arquivo_base_hospitalar a on a.id = v.arquivo_id"
-                + " left join vinculo_base_hospitalar b on b.visita_id = v.id"
-                + " where v.decisao in ('ORIGINAL','VISITA_DISTINTA','EM_ANALISE') " + filtro;
+        // Mesmas linhas do modulo: versao atual de cada registro, apenas arquivos do hospital.
+        String validos = "from visita_base_hospitalar v join arquivo_base_hospitalar a on a.id = v.arquivo_atual_id"
+                + " where a.tipo = 'HOSPITAL' " + filtro;
         // Datas do primeiro e do ultimo procedimento com estes filtros (ajuda quando o periodo nao tem dados).
         var limites = jdbc.queryForMap("select min(v.data_visita) as primeira, max(v.data_visita) as ultima " + validos, args.toArray());
         var r = new LinkedHashMap<String, Object>();
@@ -119,7 +124,7 @@ public class InicioController {
                 count(base.momento) as total,
                   count(*) filter (where situacao = 'conciliado') as conciliado,
                   count(*) filter (where situacao = 'aguardando') as aguardando,
-                  count(*) filter (where situacao = 'divergente') as divergente""";
+                  count(*) filter (where situacao = 'outros') as outros""";
         var tipos = new LinkedHashMap<String, Long>();
         if ("tudo".equalsIgnoreCase(Objects.toString(periodo, "").trim())) {
             r.put("agrupamento", "mes");
@@ -157,19 +162,47 @@ public class InicioController {
     }
 
     /**
-     * Composicao por tipo: quantidade, conciliados, valor do hospital, repasse informado na planilha
-     * (Vl. a Repassar ou Valor Tot x Regra) e quantos nao trazem repasse (usam o repasse cadastrado).
+     * Composicao por tipo: quantidade, conciliados, valor do hospital e repasse efetivo, calculado como no modulo
+     * Fechamento Faturado: o da planilha (Vl. a Repassar ou Valor Tot x Regra) e, sem ele, o repasse cadastrado.
+     * usa_cadastro conta as linhas sem repasse na planilha; sem_repasse, as que nem o cadastro cobre.
      */
     private List<Map<String, Object>> composicao(String validos, List<Object> args) {
-        String num = "nullif(regexp_replace(trim(coalesce(v.campos->>'%s','')), '[^0-9.\\-]', '', 'g'), '')::numeric";
-        String valor = num.formatted("valor tot"), repasse = num.formatted("vl. a repassar"), regra = num.formatted("regra");
-        return jdbc.queryForList("""
-                select v.tipo_procedimento as tipo, count(*) as total,
-                  count(*) filter (where (%1$s) = 'conciliado') as conciliado,
-                  coalesce(sum(%2$s), 0) as valor,
-                  coalesce(sum(coalesce(%3$s, %2$s * case when %4$s > 1 then %4$s / 100 else %4$s end)), 0) as repasse_planilha,
-                  count(*) filter (where %3$s is null and %4$s is null) as sem_repasse_planilha
-                %5$s group by 1 order by 2 desc""".formatted(SITUACAO_FF, valor, repasse, regra, validos), args.toArray());
+        var linhas = jdbc.queryForList("select v.hospital_id, v.tipo_procedimento as tipo, " + SITUACAO_FF + " as situacao,"
+                + " v.campos::text as campos_json " + validos + " order by v.hospital_id, v.id", args.toArray());
+        var porTipo = new LinkedHashMap<String, Map<String, Object>>();
+        var porHospital = new LinkedHashMap<Long, List<Map<String, Object>>>();
+        linhas.forEach(l -> porHospital.computeIfAbsent(((Number) l.get("hospital_id")).longValue(), k -> new java.util.ArrayList<>()).add(l));
+        porHospital.forEach((hospital, doHospital) -> {
+            var repasses = conciliacao.repassesEfetivos(hospital, doHospital);
+            for (int i = 0; i < doHospital.size(); i++) {
+                var l = doHospital.get(i);
+                var campos = lerCampos((String) l.get("campos_json"));
+                var t = porTipo.computeIfAbsent(Objects.toString(l.get("tipo"), "OUTRO"), k -> {
+                    var m = new LinkedHashMap<String, Object>();
+                    m.put("tipo", k); m.put("total", 0L); m.put("conciliado", 0L); m.put("valor", java.math.BigDecimal.ZERO);
+                    m.put("repasse", java.math.BigDecimal.ZERO); m.put("usa_cadastro", 0L); m.put("sem_repasse", 0L);
+                    return m;
+                });
+                somar(t, "total", 1L);
+                if ("conciliado".equals(l.get("situacao"))) somar(t, "conciliado", 1L);
+                var valor = ConciliacaoUnicaService.valorDaPlanilha(campos.get("valor tot"));
+                if (valor != null) t.put("valor", ((java.math.BigDecimal) t.get("valor")).add(valor));
+                if (repasses.get(i) != null) t.put("repasse", ((java.math.BigDecimal) t.get("repasse")).add(repasses.get(i)));
+                else somar(t, "sem_repasse", 1L);
+                if (vazio(campos.get("vl. a repassar")) && vazio(campos.get("regra"))) somar(t, "usa_cadastro", 1L);
+            }
+        });
+        var lista = new java.util.ArrayList<Map<String, Object>>(porTipo.values());
+        lista.sort((a, b) -> Long.compare((Long) b.get("total"), (Long) a.get("total")));
+        return lista;
+    }
+
+    private static void somar(Map<String, Object> m, String chave, long n) { m.put(chave, (Long) m.get(chave) + n); }
+    private static boolean vazio(String s) { return s == null || s.isBlank(); }
+    private static final com.fasterxml.jackson.databind.ObjectMapper JSON = new com.fasterxml.jackson.databind.ObjectMapper();
+    private static Map<String, String> lerCampos(String json) {
+        try { return json == null ? Map.of() : JSON.readValue(json, new com.fasterxml.jackson.core.type.TypeReference<Map<String, String>>() {}); }
+        catch (com.fasterxml.jackson.core.JsonProcessingException e) { return Map.of(); }
     }
 
     /**

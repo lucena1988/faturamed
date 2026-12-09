@@ -159,7 +159,7 @@ public class ConciliacaoUnicaService {
      * cadastro de repasse por procedimento de hoje, como na conciliacao. Sem regra que atenda, a posicao vem null.
      * Cada linha precisa trazer a coluna campos_json (o jsonb do registro inteiro).
      */
-    private List<java.math.BigDecimal> repassesEfetivos(long hospitalId,List<Map<String,Object>> linhas) {
+    public List<java.math.BigDecimal> repassesEfetivos(long hospitalId,List<Map<String,Object>> linhas) {
         List<LeitorPlanilhaVisitas.Linha> originais=new ArrayList<>(linhas.size());
         for(int i=0;i<linhas.size();i++) {
             try { originais.add(new LeitorPlanilhaVisitas.Linha(i,json.readValue((String)linhas.get(i).get("campos_json"),new TypeReference<Map<String,String>>(){}))); }
