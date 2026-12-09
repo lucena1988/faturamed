@@ -302,6 +302,10 @@
       topo.append(titulo, total); card.append(topo);
       const resumo = element('p', `Conciliado com produção: ${dinheiro(f.conciliadoRepasse)} (${registros(f.conciliadoRegistros)}) · Sem produção: ${dinheiro(f.semProducaoRepasse)} (${registros(f.semProducaoRegistros)})${f.outrosRegistros ? ` · Repetidos ou duplicados: ${dinheiro(f.outrosRepasse)} (${registros(f.outrosRegistros)})` : ''}`);
       resumo.className = 'muted'; card.append(resumo);
+      if (f.semRepasseRegistros) {
+        const aviso = element('p', `Atenção: ${registros(f.semRepasseRegistros)} sem valor de repasse. A planilha não traz Vl. A Repassar nem Regra e nenhum Repasse por procedimento cobre esses exames, por isso entram como R$ 0,00. Cadastre o repasse em "Repasse por procedimento"; o total é recalculado ao reabrir esta tela, sem reimportar.`);
+        aviso.className = 'aviso-relatorio'; aviso.setAttribute('role', 'alert'); card.append(aviso);
+      }
       const tabela = element('table'); tabela.className = 'faturamento-meses';
       const cab = element('tr');
       for (const rotulo of ['Mês do exame', 'Registros', 'Vl. A Repassar', 'Conciliado com produção', 'Sem produção', ...(f.outrosRegistros ? ['Repetidos ou duplicados'] : [])]) cab.append(element('th', rotulo));

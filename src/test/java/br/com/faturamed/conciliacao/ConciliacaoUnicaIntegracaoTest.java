@@ -176,6 +176,27 @@ class ConciliacaoUnicaIntegracaoTest {
         assertThat(unica.hospitalSemProducao(hospital,null)).isEmpty();
     }
 
+    @Autowired RepasseProcedimentoService repassesCadastrados;
+
+    @Test void planilhaSemRepasseAvisaEPassaASomarQuandoORepasseECadastradoSemReimportar() throws Exception {
+        // Hospital novo: a planilha nao traz Regra nem Vl. A Repassar e ainda nao ha repasse cadastrado para o procedimento.
+        List<List<String>> linhas=new ArrayList<>();
+        linhas.add(List.of("Atendimento","Data Consumo","Medico","Cod Produto","Produto","Valor Tot","Setor"));
+        linhas.add(List.of("1","2026-09-10",nomeAna,"101","Visita","100","Faturado"));
+        linhas.add(List.of("2","2026-09-11",nomeAna,"101","Visita","100","Faturado"));
+        unica.importarHospital(hospital,"2026-09","NOVO",null,planilha(linhas),usuario);
+        var antes=unica.faturamento(hospital).getFirst();
+        assertThat(antes.registros()).isEqualTo(2);
+        assertThat(antes.repasse()).isEqualByComparingTo("0.00");
+        assertThat(antes.semRepasseRegistros()).isEqualTo(2);
+        // O cadastro feito depois da importacao vale na hora, sem reimportar a planilha.
+        repassesCadastrados.salvar(null,new RepasseProcedimentoService.Dados(hospital,"101",null,new java.math.BigDecimal("60"),null,null,null,true,"teste"));
+        var depois=unica.faturamento(hospital).getFirst();
+        assertThat(depois.repasse()).isEqualByComparingTo("120.00");
+        assertThat(depois.semRepasseRegistros()).isZero();
+        assertThat(depois.meses().getFirst().repasse()).isEqualByComparingTo("120.00");
+    }
+
     @Test void totalFaturadoDoArquivoVemAbertoPorMesDoExameComOQueJaCasouComAProducao() throws Exception {
         // Um faturamento paga exames de varios meses; so os de setembro tem producao importada.
         unica.importarHospital(hospital,"2026-09","NOVO",null,hospital("1","2026-07-10","2","2026-08-10","3","2026-09-10"),usuario);
