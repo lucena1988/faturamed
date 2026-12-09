@@ -152,7 +152,27 @@ public class ConciliacaoUnicaService {
     public record FaturamentoArquivo(long arquivoId,String nome,String competencia,String modo,java.time.LocalDateTime criadoEm,
             int registros,java.math.BigDecimal repasse,int conciliadoRegistros,java.math.BigDecimal conciliadoRepasse,
             int semProducaoRegistros,java.math.BigDecimal semProducaoRepasse,int outrosRegistros,java.math.BigDecimal outrosRepasse,
-            List<FaturamentoMes> meses) {}
+            List<FaturamentoMes> meses,int semRepasseRegistros) {}
+
+    /**
+     * Repasse de cada linha, na mesma ordem. Vale o da planilha (Vl. A Repassar ou Valor Tot x Regra); sem nenhum dos dois, vale o
+     * cadastro de repasse por procedimento de hoje, como na conciliacao. Sem regra que atenda, a posicao vem null.
+     * Cada linha precisa trazer a coluna campos_json (o jsonb do registro inteiro).
+     */
+    private List<java.math.BigDecimal> repassesEfetivos(long hospitalId,List<Map<String,Object>> linhas) {
+        List<LeitorPlanilhaVisitas.Linha> originais=new ArrayList<>(linhas.size());
+        for(int i=0;i<linhas.size();i++) {
+            try { originais.add(new LeitorPlanilhaVisitas.Linha(i,json.readValue((String)linhas.get(i).get("campos_json"),new TypeReference<Map<String,String>>(){}))); }
+            catch(com.fasterxml.jackson.core.JsonProcessingException erro) { throw new IllegalStateException("Campos da visita ilegiveis",erro); }
+        }
+        List<java.math.BigDecimal> resultado=new ArrayList<>(linhas.size());
+        for(var linha:repasses.complementar(hospitalId,originais)) {
+            Map<String,Object> campos=new HashMap<>();
+            campos.put("repasse",linha.campos().get("vl. a repassar")); campos.put("valor_tot",linha.campos().get("valor tot")); campos.put("regra",linha.campos().get("regra"));
+            resultado.add(repasseDaLinha(campos));
+        }
+        return resultado;
+    }
 
     /** Valor como veio na planilha: 1234.56, 1234,56 ou 1.234,56, com ou sem R$. Vazio ou ilegivel vira null. */
     public static java.math.BigDecimal valorDaPlanilha(String texto) {
@@ -180,14 +200,18 @@ public class ConciliacaoUnicaService {
                                   or exists(select 1 from reserva_base_hospitalar r where r.visita_id=v.id)
                                   or exists(select 1 from vinculo_base_hospitalar b where b.visita_id=v.id) then 'CONCILIADO'
                                 else 'SEM_PRODUCAO' end as situacao,
-                           v.campos->>'vl. a repassar' as repasse,v.campos->>'valor tot' as valor_tot,v.campos->>'regra' as regra
+                           v.campos::text as campos_json
                     from visita_base_hospitalar v where v.arquivo_atual_id=?
                     """,arquivoId);
+            var repassesLinhas=repassesEfetivos(hospitalId,linhas);
+            int semRepasse=0;
             // mes -> [registros e repasse de cada situacao]
             SortedMap<String,java.math.BigDecimal[]> valores=new TreeMap<>();
             SortedMap<String,int[]> contagens=new TreeMap<>();
-            for(var linha:linhas) {
-                var repasse=repasseDaLinha(linha);
+            for(int n=0;n<linhas.size();n++) {
+                var linha=linhas.get(n);
+                var repasse=repassesLinhas.get(n);
+                if(repasse==null) semRepasse++;
                 int indice=switch((String)linha.get("situacao")) { case "CONCILIADO"->0; case "SEM_PRODUCAO"->1; default->2; };
                 String mes=(String)linha.get("mes");
                 var soma=valores.computeIfAbsent(mes,k->new java.math.BigDecimal[]{java.math.BigDecimal.ZERO,java.math.BigDecimal.ZERO,java.math.BigDecimal.ZERO});
@@ -204,7 +228,7 @@ public class ConciliacaoUnicaService {
             }
             resultado.add(new FaturamentoArquivo(arquivoId,(String)arquivo.get("nome"),(String)arquivo.get("competencia"),(String)arquivo.get("modo_hospital"),
                     ((java.sql.Timestamp)arquivo.get("criado_em")).toLocalDateTime(),totais[0]+totais[1]+totais[2],dinheiro(somas[0].add(somas[1]).add(somas[2])),
-                    totais[0],dinheiro(somas[0]),totais[1],dinheiro(somas[1]),totais[2],dinheiro(somas[2]),meses));
+                    totais[0],dinheiro(somas[0]),totais[1],dinheiro(somas[1]),totais[2],dinheiro(somas[2]),meses,semRepasse));
         }
         return resultado;
     }
@@ -231,7 +255,7 @@ public class ConciliacaoUnicaService {
      */
     public List<FaturamentoRelatorio> faturamentoDoRelatorio(long relatorioId) {
         var arquivos=jdbc.queryForList("""
-                select distinct a.id,a.nome,a.competencia from vinculo_base_hospitalar b
+                select distinct a.id,a.nome,a.competencia,a.hospital_id from vinculo_base_hospitalar b
                 join visita_base_hospitalar v on v.id=b.visita_id join arquivo_base_hospitalar a on a.id=v.arquivo_atual_id
                 where b.relatorio_id=? order by a.competencia desc,a.id desc
                 """,relatorioId);
@@ -241,13 +265,15 @@ public class ConciliacaoUnicaService {
             var linhas=jdbc.queryForList("""
                     select to_char(v.data_visita,'YYYY-MM') as mes,
                            exists(select 1 from vinculo_base_hospitalar b where b.visita_id=v.id and b.relatorio_id=?) as no_relatorio,
-                           v.campos->>'vl. a repassar' as repasse,v.campos->>'valor tot' as valor_tot,v.campos->>'regra' as regra
+                           v.campos::text as campos_json
                     from visita_base_hospitalar v where v.arquivo_atual_id=?
                     """,relatorioId,arquivoId);
+            var repassesLinhas=repassesEfetivos(((Number)arquivo.get("hospital_id")).longValue(),linhas);
             SortedMap<String,java.math.BigDecimal[]> valores=new TreeMap<>();
             SortedMap<String,int[]> contagens=new TreeMap<>();
-            for(var linha:linhas) {
-                var repasse=repasseDaLinha(linha);
+            for(int n=0;n<linhas.size();n++) {
+                var linha=linhas.get(n);
+                var repasse=repassesLinhas.get(n);
                 String mes=(String)linha.get("mes");
                 boolean dentro=Boolean.TRUE.equals(linha.get("no_relatorio"));
                 var soma=valores.computeIfAbsent(mes,k->new java.math.BigDecimal[]{java.math.BigDecimal.ZERO,java.math.BigDecimal.ZERO});
