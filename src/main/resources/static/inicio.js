@@ -178,7 +178,7 @@
     area(r);
   }
   // --- Fechamento Faturado: procedimentos do hospital por periodo, com filtro de hospital e exame ---
-  const SIT_FF = [['conciliado', 'Conciliado', 'var(--green)'], ['aguardando', 'Aguardando produção', 'var(--amber)'], ['divergente', 'Divergente', 'var(--rose)']];
+  const SIT_FF = [['conciliado', 'Conciliado', 'var(--green)'], ['aguardando', 'Aguardando produção', 'var(--amber)'], ['outros', 'Outras decisões', 'var(--rose)']];
   const TIPOS_FF = {VISITA: 'Visitas', EXAME: 'Exames', CONSULTA: 'Consultas', OUTRO: 'Outros'};
   let geracaoFF = 0;
   async function opcoesExame() {
@@ -219,15 +219,15 @@
     const total = lista.reduce((a, t) => a + Number(t.total), 0);
     if (!total) { alvo.innerHTML = '<p class="ini-vazio">Sem procedimentos com estes filtros.</p>'; return; }
     const soma = k => lista.reduce((a, t) => a + Number(t[k] || 0), 0);
-    const semRepasse = soma('sem_repasse_planilha');
+    const usaCadastro = soma('usa_cadastro'), semRepasse = soma('sem_repasse');
     alvo.innerHTML = `<div class="ini-comp-blocos" role="img" aria-label="Procedimentos por tipo">${lista.map((t, i) => {
         const pct = Math.round(t.total / total * 100);
         return `<div style="flex:${Number(t.total)};--cor:${CORES_TIPO[t.tipo] || 'var(--muted)'};animation-delay:${i * 80}ms" title="${esc(TIPOS_FF[t.tipo] || t.tipo)}: ${num(t.total)} (${pct}%)">${pct >= 12 ? `<b>${esc(TIPOS_FF[t.tipo] || t.tipo)}</b><small>${num(t.total)} · ${pct}%</small>` : ''}</div>`;
       }).join('')}</div>
       <div class="ini-comp-kpis">
         <div><span>Valor hospital</span><strong>${brl(soma('valor'))}</strong></div>
-        <div><span>Repasse na planilha</span><strong>${brl(soma('repasse_planilha'))}</strong></div>
-        <div title="Linhas sem Vl. a Repassar nem Regra: usam o repasse cadastrado"><span>Usam repasse cadastrado</span><strong>${Math.round(semRepasse / total * 100)}%</strong></div>
+        <div title="Repasse da planilha e, sem ele, o repasse cadastrado${semRepasse ? ` · ${num(semRepasse)} sem repasse definido` : ''}"><span>Repasse</span><strong>${brl(soma('repasse'))}</strong></div>
+        <div title="Linhas sem Vl. a Repassar nem Regra: usam o repasse cadastrado"><span>Usam repasse cadastrado</span><strong>${Math.round(usaCadastro / total * 100)}%</strong></div>
       </div>
       <ul class="ini-comp-lista">${lista.map(t => `<li style="--cor:${CORES_TIPO[t.tipo] || 'var(--muted)'}"><i></i><span>${esc(TIPOS_FF[t.tipo] || t.tipo)} <em>${num(t.total)}</em></span><em>${Math.round(t.conciliado / t.total * 100)}% conciliado</em><b>${brl(t.valor)}</b></li>`).join('')}</ul>`;
   }
@@ -251,7 +251,7 @@
     const pct = Math.round(somas.conciliado / total * 100);
     const dica = (d, i) => `${d.dia}: ${num(v[i])} procedimento(s)` + SIT_FF.map(([k, nome]) => Number(d[k]) ? ` · ${nome} ${num(d[k])}` : '').join('');
     const tipos = Object.entries(r.porTipo || {}).map(([k, n]) => `${TIPOS_FF[k] || k} <b>${num(n)}</b>`).join(' · ');
-    // area empilhada suave: divergente embaixo, aguardando no meio, conciliado em cima
+    // area empilhada suave: outras decisoes embaixo, aguardando no meio, conciliado em cima
     const W = 1000, H = 200, topo = max * 1.12, n = dias.length;
     const xs = dias.map((_, i) => n === 1 ? W / 2 : i * W / (n - 1));
     const y = val => H - val / topo * H;
@@ -260,7 +260,7 @@
       const [x0, y0] = pts[i - 1], dx = (x - x0) / 2;
       return `C${x0 + dx},${y0} ${x - dx},${yy} ${x},${yy}`;
     }).join(' ');
-    const ordem = SIT_FF.slice().reverse(); // divergente, aguardando, conciliado
+    const ordem = SIT_FF.slice().reverse(); // outros, aguardando, conciliado
     let base = dias.map(() => 0);
     const camadas = ordem.map(([k, nome, cor]) => {
       const cima = dias.map((d, i) => base[i] + (Number(d[k]) || 0));
@@ -281,7 +281,7 @@
       <div class="ini-ff-eixo">${dias.map((d, i) => i % passo ? '' : `<small style="left:${n === 1 ? 50 : (i / (n - 1) * 100).toFixed(2)}%">${esc(d.dia)}</small>`).join('')}</div>
     </div><div class="ini-ff-rodape">
       <div class="ini-ff-legenda">${SIT_FF.map(([k, nome, cor]) => `<span class="ini-ff-chip" style="--cor:${cor}"><i></i>${nome}<b>${num(somas[k])}</b></span>`).join('')}</div>
-      <div class="ini-ff-resumo"><span><b>${num(total)}</b> procedimentos</span><span><b>${pct}%</b> conciliados</span><span>pico <b>${num(pico)}</b>/${unidade}</span>${somas.divergente ? `<a href="index.html#divergencias">Revisar divergências →</a>` : ''}</div>
+      <div class="ini-ff-resumo"><span><b>${num(total)}</b> procedimentos</span><span><b>${pct}%</b> conciliados</span><span>pico <b>${num(pico)}</b>/${unidade}</span></div>
     </div>`;
   }
 
