@@ -96,6 +96,21 @@ class FechamentoProducaoServiceTest {
     }
 
     @Test
+    void resumoPorMedicoContaDatasDistintasNoMesmoLoteComoAgendasSeparadas() {
+        var d1 = LocalDate.of(2026, 10, 3);
+        var d2 = LocalDate.of(2026, 10, 7);
+        var calculos = List.of(
+                new FechamentoProducaoService.Calculo(1L, d1, "MANHA", 5L, "Ana", 1L, "r1", 10, 10, new BigDecimal("500")),
+                new FechamentoProducaoService.Calculo(1L, d1, "MANHA", 5L, "Ana", 2L, "r2", 2, 2, new BigDecimal("100")),
+                new FechamentoProducaoService.Calculo(1L, d2, "MANHA", 5L, "Ana", 1L, "r1", 8, 8, new BigDecimal("400")));
+        var r = FechamentoProducaoService.resumir(calculos);
+        assertThat(r).hasSize(1);
+        assertThat(r.get(0).agendas()).isEqualTo(2); // 03/10 e 07/10 no lote 1 = 2 agendas
+        assertThat(r.get(0).exames()).isEqualTo(20);
+        assertThat(r.get(0).total()).isEqualByComparingTo("1000");
+    }
+
+    @Test
     void resumoPorMedicoContaAgendasExamesETotal() {
         var calculos = List.of(calc(1L, 5L, "Ana", 3, "100"), calc(2L, 5L, "Ana", 2, "50"), calc(null, 5L, "Ana", 0, "500"), calc(3L, 6L, "Bia", 1, "10"));
         var r = FechamentoProducaoService.resumir(calculos);

@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="pt-BR">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Lotes de produção | FaturaMed</title><link rel="stylesheet" href="tokens.css?v=20261029-ui"><link rel="stylesheet" href="styles.css?v=20261029-ui"><link rel="stylesheet" href="identidade.css?v=20261127-menu"><link rel="stylesheet" href="login.css?v=20261029-ui"><link rel="stylesheet" href="tema.css?v=20261127-menu"><link rel="stylesheet" href="producao.css?v=20261203-ui4"><script src="tema.js?v=20261130-ambiente"></script></head>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Lotes de produção | FaturaMed</title><link rel="stylesheet" href="tokens.css?v=20261029-ui"><link rel="stylesheet" href="styles.css?v=20261029-ui"><link rel="stylesheet" href="identidade.css?v=20261127-menu"><link rel="stylesheet" href="login.css?v=20261029-ui"><link rel="stylesheet" href="tema.css?v=20261127-menu"><link rel="stylesheet" href="producao.css?v=20261209-data"><script src="tema.js?v=20261130-ambiente"></script></head>
 <body><main class="account-workspace prod-pagina">
   <header class="account-heading"><div><a class="company-name" href="/">FaturaMed</a><h1>Lotes de produção</h1></div><div class="session-actions"><a href="/">Dashboard</a><a href="conta.html">Minha conta</a><button type="button" class="text-button" data-logout>Sair</button></div></header>
 
@@ -30,7 +30,7 @@
       <label>Hospital<select name="hospitalId" data-hospitais required><option value="">Selecione</option></select></label>
       <div class="prod-multi"><span>Médicos executantes</span><details id="sel-medicos"><summary>Selecione</summary><div class="prod-multi-lista"><input type="search" placeholder="Buscar médico" data-busca><div data-opcoes></div></div></details></div>
       <div class="prod-multi"><span>Exames</span><details id="sel-exames"><summary>Selecione</summary><div class="prod-multi-lista"><input type="search" placeholder="Buscar exame" data-busca><div data-opcoes></div><div class="prod-novo-exame"><input id="novo-exame" maxlength="120" placeholder="Novo exame"><button type="button" class="secondary-button" id="btn-novo-exame">+ Adicionar</button></div></div></details></div>
-      <label>Data<input type="date" name="dataProducao" required></label>
+      <label title="Data padrão aplicada às novas etiquetas; você pode editar a data individualmente em cada linha">Data padrão<input type="date" name="dataProducao" required></label>
       <label>Período<select name="periodo"><option value="MANHA">Manhã</option><option value="TARDE">Tarde</option><option value="NOITE">Noite</option><option value="INTEGRAL">Integral</option></select></label>
       <label>Auxiliar<input name="auxiliar" maxlength="120"></label>
       <label class="prod-largo">Observação<input name="observacao" maxlength="500"></label>
@@ -52,9 +52,10 @@
         <p id="aviso-dup" class="prod-alerta" hidden></p>
         <div id="problemas" class="prod-problemas" role="alert" hidden></div>
         <div class="prod-barra-tabela"><p class="prod-dica">Linhas em amarelo precisam de revisão · cada etiqueta é um item faturável</p>
+          <details class="prod-colunas prod-data-bloco" id="box-data-bloco"><summary class="secondary-button" title="Alterar a data do exame em várias linhas de uma vez">Datas em bloco</summary><div class="prod-multi-lista prod-bloco-form"><p class="prod-dica">Aplique a data a um intervalo de linhas (ex.: várias folhas no mesmo lote).</p><div class="prod-bloco-linha"><label>Da linha<input type="number" id="bloco-de" min="1" value="1"></label><label>Até<input type="number" id="bloco-ate" min="1" value="1"></label></div><label>Data do exame<input type="date" id="bloco-data"></label><div class="prod-bloco-acoes"><button type="button" class="primary-button" id="btn-bloco-aplicar">Aplicar intervalo</button><button type="button" class="secondary-button" id="btn-bloco-todas">Aplicar em todas</button></div></div></details>
           <button type="button" class="secondary-button" id="btn-revelar" title="Exibir carteirinha, guia e senha (fica registrado)">Mostrar dados sensíveis</button>
           <details class="prod-colunas"><summary class="secondary-button">Colunas</summary><div id="colunas" class="prod-multi-lista"></div></details></div>
-        <div class="account-table prod-tabela"><table><thead><tr><th>#</th><th>Atendimento</th><th>Médico</th><th>Exame</th><th>Qtd</th><th title="Prévia pelas regras do hospital: valor da agenda rateado entre as etiquetas">Valor</th><th>Data/hora</th><th>Nome</th><th>Nasc.</th><th>Prontuário</th><th>Convênio</th><th>Plano</th><th>Carteirinha</th><th>Guia</th><th>Senha</th><th>Procedimento</th><th>Solicitante</th><th></th></tr></thead><tbody id="itens"></tbody></table></div>
+        <div class="account-table prod-tabela"><table><thead><tr><th>#</th><th>Atendimento</th><th title="Data real de realização do exame (herda a data padrão do lote e pode ser editada por linha)">Data do exame</th><th>Médico</th><th>Exame</th><th>Qtd</th><th title="Prévia pelas regras do hospital: valor da agenda (lote × médico × data) rateado entre as etiquetas">Valor</th><th>Data/hora</th><th>Nome</th><th>Nasc.</th><th>Prontuário</th><th>Convênio</th><th>Plano</th><th>Carteirinha</th><th>Guia</th><th>Senha</th><th>Procedimento</th><th>Solicitante</th><th></th></tr></thead><tbody id="itens"></tbody></table></div>
       </div>
     </div>
 
@@ -87,4 +88,4 @@
       <button type="button" class="prod-lightbox-nav prod-lightbox-next" id="foto-lightbox-next" aria-label="Próximo anexo" hidden>›</button>
     </div>
   </div>
-</main><script src="sidebar.js?v=20261125-menu"></script><script src="menu.js?v=20261029-3"></script><script src="auth.js?v=20261110-semfab"></script><script src="efeitos.js?v=20261107-1"></script><script src="ui.js?v=20261111-faturachat"></script><script src="producao.js?v=20261203-ui3"></script></body></html>
+</main><script src="sidebar.js?v=20261125-menu"></script><script src="menu.js?v=20261029-3"></script><script src="auth.js?v=20261110-semfab"></script><script src="efeitos.js?v=20261107-1"></script><script src="ui.js?v=20261111-faturachat"></script><script src="producao.js?v=20261209-data"></script></body></html>

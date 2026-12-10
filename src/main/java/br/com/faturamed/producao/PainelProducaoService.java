@@ -69,8 +69,8 @@ public class PainelProducaoService {
                 valor("select sum(f.total) from producao_fechamento f where f.data_fim between ? and ?" + porFechamento, args(hospitalId, mes.atDay(1), mes.atEndOfMonth())),
                 valor("select sum(f.total) from producao_fechamento f where f.data_fim between ? and ?" + porFechamento, args(hospitalId, anterior.atDay(1), anterior.atEndOfMonth())),
                 valor("select sum(f.total) from producao_fechamento f where f.status='NF_EMITIDA' and f.nf_data between ? and ?" + porFechamento, args(hospitalId, mes.atDay(1), mes.atEndOfMonth())),
-                inteiro("select count(*) from producao_item i join producao_lote l on l.id=i.lote_id where l.data_producao between ? and ?" + porLote, args(hospitalId, mes.atDay(1), mes.atEndOfMonth())),
-                inteiro("select count(*) from producao_item i join producao_lote l on l.id=i.lote_id where l.data_producao between ? and ?" + porLote, args(hospitalId, anterior.atDay(1), anterior.atEndOfMonth())),
+                inteiro("select count(*) from producao_item i join producao_lote l on l.id=i.lote_id where coalesce(i.data_realizacao, l.data_producao) between ? and ?" + porLote, args(hospitalId, mes.atDay(1), mes.atEndOfMonth())),
+                inteiro("select count(*) from producao_item i join producao_lote l on l.id=i.lote_id where coalesce(i.data_realizacao, l.data_producao) between ? and ?" + porLote, args(hospitalId, anterior.atDay(1), anterior.atEndOfMonth())),
                 valor("select sum(f.total) from producao_fechamento f where f.status in ('AGUARDANDO','APROVADO')" + porFechamento, args(hospitalId)));
 
         List<Hospital> hospitais = jdbc.query("""
@@ -87,8 +87,8 @@ public class PainelProducaoService {
 
         LocalDate inicioMapa = hoje.minusWeeks(25).with(java.time.DayOfWeek.MONDAY);
         List<Dia> mapa = jdbc.query("""
-                select l.data_producao, count(i.id) from producao_lote l join producao_item i on i.lote_id=l.id
-                where l.data_producao between ? and ?""" + porLote + " group by 1 order by 1",
+                select coalesce(i.data_realizacao, l.data_producao), count(i.id) from producao_lote l join producao_item i on i.lote_id=l.id
+                where coalesce(i.data_realizacao, l.data_producao) between ? and ?""" + porLote + " group by 1 order by 1",
                 (r, n) -> new Dia(r.getObject(1, LocalDate.class), r.getInt(2)), args(hospitalId, inicioMapa, hoje).toArray());
 
         return new Painel(tarefas, numeros, hospitais, prazos, mapa, prazo.dias());

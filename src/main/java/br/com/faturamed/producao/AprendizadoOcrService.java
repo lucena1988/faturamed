@@ -80,7 +80,7 @@ public class AprendizadoOcrService {
                         it.id(), it.nrAtendimento(), it.dataHoraAtendimento(), it.paciente(), it.prontuario(),
                         it.dataNascimento(), it.filiacao(), convenio, codigo, plano, it.carteirinha(),
                         it.guia(), it.senha(), it.nrPrescricao(), proc, medico, it.origem(),
-                        it.pendenteRevisao(), it.medicoId(), it.exameId()));
+                        it.pendenteRevisao(), it.medicoId(), it.exameId(), it.dataRealizacao()));
             }
         }
         return new ResultadoAplicacao(saida, totalCorrecoes);

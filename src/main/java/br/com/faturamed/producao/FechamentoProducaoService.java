@@ -132,19 +132,24 @@ public class FechamentoProducaoService {
             String nr, String paciente) {}
 
     private static final String SELECT_ITEM = """
-            select i.id, l.id lote_id, l.data_producao, l.periodo, i.medico_id, m.nome medico, i.exame_id, e.nome exame, i.nr_atendimento, i.paciente
+            select i.id, l.id lote_id, coalesce(i.data_realizacao, l.data_producao) data_producao, l.periodo, i.medico_id, m.nome medico, i.exame_id, e.nome exame, i.nr_atendimento, i.paciente
             from producao_item i join producao_lote l on l.id=i.lote_id left join medico_cadastro m on m.id=i.medico_id
             left join producao_exame_tipo e on e.id=i.exame_id
             """;
     /** Etiquetas disponiveis para fechar: lote conferido (ou ja enviado, no caso de etiqueta reincluida), fora de outro fechamento e sem contestacao aberta. */
     private static final String DISPONIVEIS = """
-            where l.hospital_id=? and l.data_producao between ? and ? and l.status in ('CONFERIDO','ENVIADO')
+            where l.hospital_id=? and coalesce(i.data_realizacao, l.data_producao) between ? and ? and l.status in ('CONFERIDO','ENVIADO')
+              and not exists (select 1 from producao_fechamento_item fi where fi.item_id=i.id and fi.situacao='INCLUIDA')
+              and (i.contestacao is null or i.contestacao='REINCLUIR')
+            """;
+    private static final String DISPONIVEIS_SEM_PERIODO = """
+            where l.hospital_id=? and l.status in ('CONFERIDO','ENVIADO')
               and not exists (select 1 from producao_fechamento_item fi where fi.item_id=i.id and fi.situacao='INCLUIDA')
               and (i.contestacao is null or i.contestacao='REINCLUIR')
             """;
 
     private List<ItemLinha> itens(String filtro, Object... args) {
-        return jdbc.query(SELECT_ITEM + filtro + " order by l.data_producao, l.id, i.ordem", (r, n) -> new ItemLinha(r.getLong("id"), r.getLong("lote_id"),
+        return jdbc.query(SELECT_ITEM + filtro + " order by coalesce(i.data_realizacao, l.data_producao), l.id, i.ordem", (r, n) -> new ItemLinha(r.getLong("id"), r.getLong("lote_id"),
                 r.getObject("data_producao", LocalDate.class), r.getString("periodo"), (Long) r.getObject("medico_id", Long.class),
                 Objects.toString(r.getString("medico"), ""), (Long) r.getObject("exame_id", Long.class), Objects.toString(r.getString("exame"), ""),
                 r.getString("nr_atendimento"), r.getString("paciente")), args);
@@ -156,10 +161,10 @@ public class FechamentoProducaoService {
         return calcular(hospitalId, inicio, fim, itens(DISPONIVEIS, hospitalId, inicio, fim));
     }
 
-    /** Valoriza uma lista de etiquetas pelas regras do hospital (agenda = lote x medico). */
+    /** Valoriza uma lista de etiquetas pelas regras do hospital (agenda = lote x medico x data de realizacao). */
     private Previa calcular(long hospitalId, LocalDate inicio, LocalDate fim, List<ItemLinha> itens) {
         Map<List<Object>, List<ItemLinha>> agendas = new LinkedHashMap<>();
-        for (ItemLinha i : itens) agendas.computeIfAbsent(Arrays.asList(i.loteId(), i.medicoId()), k -> new ArrayList<>()).add(i);
+        for (ItemLinha i : itens) agendas.computeIfAbsent(Arrays.asList(i.loteId(), i.medicoId(), i.data()), k -> new ArrayList<>()).add(i);
         List<MotorValorProducao.Agenda> lista = agendas.values().stream().filter(v -> v.get(0).medicoId() != null)
                 .map(v -> new MotorValorProducao.Agenda(v.get(0).loteId(), v.get(0).medicoId(), v.get(0).data(), v.get(0).periodo(),
                         v.stream().map(i -> new MotorValorProducao.ItemAgenda(i.itemId(), i.exameId())).toList())).toList();
@@ -202,11 +207,15 @@ public class FechamentoProducaoService {
         }
         if (hospitais.size() > 1) throw new IllegalArgumentException("Os lotes escolhidos são de hospitais diferentes. Envie um hospital por vez");
         long hospitalId = hospitais.iterator().next();
-        LocalDate inicio = lotes.stream().map(l -> ((java.sql.Date) l.get("data_producao")).toLocalDate()).min(LocalDate::compareTo).orElseThrow();
-        LocalDate fim = lotes.stream().map(l -> ((java.sql.Date) l.get("data_producao")).toLocalDate()).max(LocalDate::compareTo).orElseThrow();
-        List<Object> args = new ArrayList<>(List.of(hospitalId, inicio, fim));
+        List<Object> args = new ArrayList<>();
+        args.add(hospitalId);
         args.addAll(ids);
-        return fecharItens(hospitalId, inicio, fim, itens(DISPONIVEIS + " and l.id in (" + marcadores + ")", args.toArray()), observacao, usuario);
+        List<ItemLinha> incluidos = itens(DISPONIVEIS_SEM_PERIODO + " and l.id in (" + marcadores + ")", args.toArray());
+        LocalDate inicio = incluidos.stream().map(ItemLinha::data).min(LocalDate::compareTo)
+                .orElseGet(() -> lotes.stream().map(l -> ((java.sql.Date) l.get("data_producao")).toLocalDate()).min(LocalDate::compareTo).orElseThrow());
+        LocalDate fim = incluidos.stream().map(ItemLinha::data).max(LocalDate::compareTo)
+                .orElseGet(() -> lotes.stream().map(l -> ((java.sql.Date) l.get("data_producao")).toLocalDate()).max(LocalDate::compareTo).orElseThrow());
+        return fecharItens(hospitalId, inicio, fim, incluidos, observacao, usuario);
     }
 
     private Detalhe fecharItens(long hospitalId, LocalDate inicio, LocalDate fim, List<ItemLinha> incluidos, String observacao, String usuario) {
@@ -274,38 +283,47 @@ public class FechamentoProducaoService {
                 Objects.toString(r.getString("medico"), ""), (Long) r.getObject("regra_id", Long.class), r.getString("descricao"), r.getInt("exames"),
                 r.getInt("pontos"), r.getBigDecimal("valor")), id);
         List<Etiqueta> etiquetas = jdbc.query("""
-                select l.data_producao, l.periodo, m.nome medico, e.nome exame, i.nr_atendimento, i.paciente, i.convenio, i.plano, i.carteirinha, i.guia,
+                select coalesce(i.data_realizacao, l.data_producao) data_producao, l.periodo, m.nome medico, e.nome exame, i.nr_atendimento, i.paciente, i.convenio, i.plano, i.carteirinha, i.guia,
                        i.id item_id, l.id lote_id, i.medico_id, fi.situacao, i.contestacao, i.contestacao_motivo, i.contestacao_resposta
                 from producao_fechamento_item fi join producao_item i on i.id=fi.item_id join producao_lote l on l.id=i.lote_id
                 left join medico_cadastro m on m.id=i.medico_id left join producao_exame_tipo e on e.id=i.exame_id
-                where fi.fechamento_id=? order by m.nome, l.data_producao, i.nr_atendimento""", (r, n) -> new Etiqueta(
+                where fi.fechamento_id=? order by m.nome, coalesce(i.data_realizacao, l.data_producao), i.nr_atendimento""", (r, n) -> new Etiqueta(
                 r.getObject("data_producao", LocalDate.class), r.getString("periodo"), Objects.toString(r.getString("medico"), ""),
                 Objects.toString(r.getString("exame"), ""), r.getString("nr_atendimento"), r.getString("paciente"), r.getString("convenio"),
                 r.getString("plano"), cripto.decifrar(r.getString("carteirinha")), cripto.decifrar(r.getString("guia")), r.getLong("item_id"), r.getLong("lote_id"),
                 r.getString("situacao"), r.getString("contestacao"), r.getString("contestacao_motivo"), r.getString("contestacao_resposta"),
                 (Long) r.getObject("medico_id", Long.class), null), id);
         Map<Long, BigDecimal> valores = ratear(calculos, etiquetas.stream().filter(e -> "INCLUIDA".equals(e.situacao()))
-                .map(e -> new RefItem(e.itemId(), e.loteId(), e.medicoId())).toList());
+                .map(e -> new RefItem(e.itemId(), e.loteId(), e.medicoId(), e.data())).toList());
         etiquetas = etiquetas.stream().map(e -> new Etiqueta(e.data(), e.periodo(), e.medico(), e.exame(), e.nrAtendimento(), e.paciente(),
                 e.convenio(), e.plano(), e.carteirinha(), e.guia(), e.itemId(), e.loteId(), e.situacao(), e.contestacao(), e.contestacaoMotivo(),
                 e.contestacaoResposta(), e.medicoId(), valores.get(e.itemId()))).toList();
         return new Detalhe(f.get(0), calculos, resumir(calculos), etiquetas);
     }
 
-    /** Referencia minima de uma etiqueta para o rateio: agenda = lote x medico. */
-    record RefItem(long itemId, long loteId, Long medicoId) {}
+    /** Referencia minima de uma etiqueta para o rateio: agenda = lote x medico x data de realizacao. */
+    record RefItem(long itemId, long loteId, Long medicoId, LocalDate data) {
+        RefItem(long itemId, long loteId, Long medicoId) { this(itemId, loteId, medicoId, null); }
+    }
 
     /**
-     * Rateia o valor de cada agenda (soma dos calculos do lote x medico) entre as etiquetas dela, em partes iguais;
+     * Rateia o valor de cada agenda (soma dos calculos do lote x medico x data) entre as etiquetas dela, em partes iguais;
      * a sobra de centavos vai para a ultima etiqueta, de modo que a soma bate com o valor da agenda.
      * Fixos mensais (sem lote) nao sao atribuidos a etiquetas.
      */
     static Map<Long, BigDecimal> ratear(List<Calculo> calculos, List<RefItem> itens) {
+        boolean usarData = itens.stream().anyMatch(i -> i.data() != null);
         Map<List<Object>, BigDecimal> porAgenda = new HashMap<>();
         for (Calculo c : calculos)
-            if (c.loteId() != null) porAgenda.merge(Arrays.asList(c.loteId(), c.medicoId()), c.valor() == null ? BigDecimal.ZERO : c.valor(), BigDecimal::add);
+            if (c.loteId() != null) {
+                List<Object> chave = usarData ? Arrays.asList(c.loteId(), c.medicoId(), c.data()) : Arrays.asList(c.loteId(), c.medicoId());
+                porAgenda.merge(chave, c.valor() == null ? BigDecimal.ZERO : c.valor(), BigDecimal::add);
+            }
         Map<List<Object>, List<RefItem>> agendas = new LinkedHashMap<>();
-        for (RefItem i : itens) agendas.computeIfAbsent(Arrays.asList(i.loteId(), i.medicoId()), k -> new ArrayList<>()).add(i);
+        for (RefItem i : itens) {
+            List<Object> chave = usarData ? Arrays.asList(i.loteId(), i.medicoId(), i.data()) : Arrays.asList(i.loteId(), i.medicoId());
+            agendas.computeIfAbsent(chave, k -> new ArrayList<>()).add(i);
+        }
         Map<Long, BigDecimal> valores = new HashMap<>();
         agendas.forEach((k, lista) -> {
             BigDecimal total = porAgenda.getOrDefault(k, BigDecimal.ZERO);
@@ -316,7 +334,7 @@ public class FechamentoProducaoService {
         return valores;
     }
 
-    /** Previa do valor de cada etiqueta de um lote pelas regras vigentes do hospital na data do lote. */
+    /** Previa do valor de cada etiqueta de um lote pelas regras vigentes do hospital na data de cada etiqueta. */
     @Transactional(readOnly = true)
     public Map<Long, BigDecimal> valoresLote(long loteId) {
         List<Map<String, Object>> cab = jdbc.queryForList("select hospital_id, data_producao from producao_lote where id=?", loteId);
@@ -324,8 +342,10 @@ public class FechamentoProducaoService {
         long hospitalId = ((Number) cab.get(0).get("hospital_id")).longValue();
         LocalDate data = ((java.sql.Date) cab.get(0).get("data_producao")).toLocalDate();
         List<ItemLinha> itens = itens("where i.lote_id=?", loteId);
-        Previa p = calcular(hospitalId, data, data, itens);
-        return ratear(p.calculos(), itens.stream().map(i -> new RefItem(i.itemId(), i.loteId(), i.medicoId())).toList());
+        LocalDate inicio = itens.stream().map(ItemLinha::data).min(LocalDate::compareTo).orElse(data);
+        LocalDate fim = itens.stream().map(ItemLinha::data).max(LocalDate::compareTo).orElse(data);
+        Previa p = calcular(hospitalId, inicio, fim, itens);
+        return ratear(p.calculos(), itens.stream().map(i -> new RefItem(i.itemId(), i.loteId(), i.medicoId(), i.data())).toList());
     }
 
     /** AGUARDANDO (enviado ao hospital) -> APROVADO (hospital deu ok) -> NF_EMITIDA. */
@@ -370,7 +390,7 @@ public class FechamentoProducaoService {
     @Transactional(readOnly = true)
     public List<Contestacao> contestacoes() {
         return jdbc.query("""
-                select i.id item_id, l.id lote_id, fi.fechamento_id, h.nome hospital, l.data_producao, m.nome medico, e.nome exame,
+                select i.id item_id, l.id lote_id, fi.fechamento_id, h.nome hospital, coalesce(i.data_realizacao, l.data_producao) data_producao, m.nome medico, e.nome exame,
                        i.nr_atendimento, i.paciente, i.contestacao_motivo, i.contestacao_por, i.contestacao_em
                 from producao_item i join producao_lote l on l.id=i.lote_id join hospital_cadastro h on h.id=l.hospital_id
                 left join medico_cadastro m on m.id=i.medico_id left join producao_exame_tipo e on e.id=i.exame_id
@@ -442,7 +462,8 @@ public class FechamentoProducaoService {
         Map<String, List<Calculo>> g = new TreeMap<>();
         for (Calculo c : calculos) g.computeIfAbsent(c.medico(), k -> new ArrayList<>()).add(c);
         List<ResumoMedico> r = new ArrayList<>();
-        g.forEach((medico, cs) -> r.add(new ResumoMedico(medico, (int) cs.stream().filter(c -> c.loteId() != null).map(Calculo::loteId).distinct().count(),
+        g.forEach((medico, cs) -> r.add(new ResumoMedico(medico,
+                (int) cs.stream().filter(c -> c.loteId() != null).map(c -> Arrays.asList(c.loteId(), c.data())).distinct().count(),
                 cs.stream().mapToInt(Calculo::exames).sum(), total(cs))));
         return r;
     }

@@ -109,9 +109,26 @@ class PortalHospitalIntegracaoTest {
         assertEquals(new BigDecimal("96.00"), porLotes.total());
         assertEquals(1, fechamentos.previa(hospital, d3, d3).etiquetas(), "lote nao escolhido continua disponivel");
         assertEquals(porLotes.id(), producao.listar(d2, d2, hospital, null, null).getFirst().fechamentoId(), "lote enviado aponta para o fechamento (planilha)");
+
+        // lote com etiquetas de datas diferentes: calcula agendas por data e fecha no intervalo real das etiquetas
+        LocalDate e1 = LocalDate.of(2026, 10, 3), e2 = LocalDate.of(2026, 10, 7);
+        var lMulti = producao.salvar(null, new ProducaoService.Salvar(new ProducaoService.Cabecalho(hospital, List.of(medico), List.of(exame), LocalDate.of(2026, 10, 25),
+                "MANHA", "", "", "", 0L), List.of(item("42345671", medico, exame, e1), item("42345672", medico, exame, e2))), "operador");
+        producao.alterarStatus(lMulti.id(), "CONFERIDO", "operador");
+        var resumoMulti = producao.listar(e1, e1, hospital, null, null);
+        assertTrue(resumoMulti.stream().anyMatch(r -> r.id() == lMulti.id() && e1.equals(r.dataInicio()) && e2.equals(r.dataFim())), "filtro encontra lote pela data da etiqueta");
+        var detMulti = fechamentos.fecharLotes(List.of(lMulti.id()), "", "operador");
+        assertEquals(e1, detMulti.fechamento().dataInicio());
+        assertEquals(e2, detMulti.fechamento().dataFim());
+        assertEquals(2, detMulti.calculos().size(), "cada data distinta gera uma agenda de calculo");
+        assertEquals(2, detMulti.resumo().getFirst().agendas(), "resumo conta 2 agendas para 2 datas no mesmo lote");
     }
 
     private static ProducaoService.Item item(String nr, long medico, long exame) {
-        return new ProducaoService.Item(null, nr, "", "Paciente " + nr, "", "", "", "Convenio", "", "", "CART" + nr, "G" + nr, "S" + nr, "", "", "", "MANUAL", false, medico, exame);
+        return item(nr, medico, exame, null);
+    }
+
+    private static ProducaoService.Item item(String nr, long medico, long exame, LocalDate dataRealizacao) {
+        return new ProducaoService.Item(null, nr, "", "Paciente " + nr, "", "", "", "Convenio", "", "", "CART" + nr, "G" + nr, "S" + nr, "", "", "", "MANUAL", false, medico, exame, dataRealizacao);
     }
 }
