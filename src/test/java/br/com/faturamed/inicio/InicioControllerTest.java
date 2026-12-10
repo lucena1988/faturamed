@@ -17,7 +17,7 @@ class InicioControllerTest {
         var revisoes = mock(RevisaoVisitasService.class);
         when(jdbc.queryForList(anyString(), eq(Long.class))).thenReturn(Collections.singletonList(null));
         when(jdbc.queryForObject(anyString(), eq(Long.class))).thenReturn(3L);
-        var r = new InicioController(jdbc, revisoes).resumo(null, null, null, null);
+        var r = new InicioController(jdbc, revisoes, mock(br.com.faturamed.conciliacao.ConciliacaoUnicaService.class)).resumo(null, null, null, null);
         assertEquals(0L, r.get("visitasAtencao"));
         assertEquals(3L, r.get("chamadosAbertos"));
         assertEquals(3L, r.get("lotesPendentes"));
@@ -31,7 +31,7 @@ class InicioControllerTest {
         when(jdbc.queryForList(anyString(), eq(Long.class))).thenReturn(Collections.singletonList(null));
         when(jdbc.queryForList(anyString(), eq(Long.class), eq(5L * 1440))).thenReturn(List.of());
         when(jdbc.queryForObject(anyString(), eq(Long.class))).thenReturn(0L);
-        var r = new InicioController(jdbc, revisoes).resumo("10d", "5d", null, null);
+        var r = new InicioController(jdbc, revisoes, mock(br.com.faturamed.conciliacao.ConciliacaoUnicaService.class)).resumo("10d", "5d", null, null);
         assertEquals(0L, r.get("visitasPagasPeriodo"));
         assertEquals(0, r.get("relatoriosPeriodo"));
         verify(jdbc).queryForList(contains("generate_series"), eq(10));
@@ -40,7 +40,7 @@ class InicioControllerTest {
         var jdbc = mock(JdbcTemplate.class);
         when(jdbc.queryForList(anyString(), eq(Long.class))).thenReturn(Collections.singletonList(null));
         when(jdbc.queryForObject(anyString(), eq(Long.class))).thenReturn(0L);
-        new InicioController(jdbc, mock(RevisaoVisitasService.class)).resumo("3h", null, "30m", "2h");
+        new InicioController(jdbc, mock(RevisaoVisitasService.class), mock(br.com.faturamed.conciliacao.ConciliacaoUnicaService.class)).resumo("3h", null, "30m", "2h");
         verify(jdbc).queryForList(and(contains("interval '1 hour'"), contains("l.criado_em")), eq(3));
         verify(jdbc).query(and(contains("producao_lote"), contains("criado_em >=")), any(org.springframework.jdbc.core.RowCallbackHandler.class), eq(30L));
         verify(jdbc).query(and(contains("chamado_suporte"), and(contains("group by status"), contains("criado_em >="))), any(org.springframework.jdbc.core.RowCallbackHandler.class), eq(120L));
@@ -50,7 +50,7 @@ class InicioControllerTest {
         var jdbc = mock(JdbcTemplate.class);
         when(jdbc.queryForList(anyString(), eq(Long.class))).thenReturn(Collections.singletonList(null));
         when(jdbc.queryForObject(anyString(), eq(Long.class))).thenReturn(0L);
-        var r = new InicioController(jdbc, mock(RevisaoVisitasService.class)).resumo(null, null, null, null);
+        var r = new InicioController(jdbc, mock(RevisaoVisitasService.class), mock(br.com.faturamed.conciliacao.ConciliacaoUnicaService.class)).resumo(null, null, null, null);
         assertEquals(java.util.Map.of("total", 0L, "noPrazo", 0L), r.get("chamadosSla"));
     }
     @Test void periodoAceitaMinutosHorasEDiasComLimites() {

@@ -7,9 +7,14 @@ WORKDIR /app
 COPY --from=m2cache / /root/.m2/
 # O Maven Central limita downloads em rajada (HTTP 429) dos runners compartilhados do CI.
 # O resolver tenta de novo com espera crescente, e o passo inteiro e repetido se ainda falhar.
-ENV MAVEN_ARGS="-B -Daether.connector.http.retryHandler.count=8 -Daether.connector.http.retryHandler.interval=10000 -Daether.connector.http.retryHandler.serviceUnavailable=429,503 -Daether.connector.basic.threads=2"
+# trackingFilename: o cache vem do runner (outro Maven, outro settings.xml). Com o rastreio padrao (_remote.repositories)
+# o Maven recusava arquivos que estavam no cache ("present, but unavailable") e ia ao Central, caindo no 429.
+# Com outro nome de rastreio, o que ja esta no cache vale como local e so o que falta e baixado.
+ENV MAVEN_ARGS="-B -Daether.enhancedLocalRepository.trackingFilename=_faturamed.repositories -Daether.connector.http.retryHandler.count=8 -Daether.connector.http.retryHandler.interval=10000 -Daether.connector.http.retryHandler.serviceUnavailable=429,503 -Daether.connector.basic.threads=2"
 COPY pom.xml .
-RUN mvn dependency:go-offline \
+# Primeiro sem rede (cache completo nao toca o Central); se faltar algo, baixa com as novas tentativas.
+RUN (mvn -o -q dependency:go-offline && echo "Dependencias resolvidas pelo cache") \
+    || mvn dependency:go-offline \
     || (echo "Nova tentativa em 60s" && sleep 60 && mvn dependency:go-offline) \
     || (echo "Nova tentativa em 120s" && sleep 120 && mvn dependency:go-offline)
 COPY src ./src

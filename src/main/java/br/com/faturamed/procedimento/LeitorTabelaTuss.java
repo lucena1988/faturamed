@@ -21,10 +21,31 @@ public class LeitorTabelaTuss {
         String arquivo = Objects.toString(nome, "").toLowerCase(Locale.ROOT);
         List<List<String>> linhas;
         try {
+            if (arquivo.endsWith(".pdf")) return LeitorTabelaTexto.ler(LeitorTabelaTexto.textoPdf(conteudo));
+            if (arquivo.endsWith(".docx") || arquivo.endsWith(".doc")) {
+                var tabelas = arquivo.endsWith(".docx") ? LeitorTabelaTexto.tabelasDocx(conteudo) : List.<List<String>>of();
+                if (!tabelas.isEmpty()) {
+                    try { return deLinhas(tabelas); } catch (IllegalArgumentException semCabecalho) { /* tenta pelo texto */ }
+                }
+                return LeitorTabelaTexto.ler(arquivo.endsWith(".docx") ? LeitorTabelaTexto.textoDocx(conteudo) : LeitorTabelaTexto.textoDoc(conteudo));
+            }
             linhas = arquivo.endsWith(".csv") || arquivo.endsWith(".txt") ? csv(conteudo) : planilha(conteudo);
+        } catch (IllegalArgumentException e) {
+            throw e;
         } catch (Exception e) {
-            throw new IllegalArgumentException("Nao foi possivel ler a tabela; envie .xlsx, .xls ou .csv", e);
+            throw new IllegalArgumentException("Nao foi possivel ler a tabela; envie .xlsx, .xls, .csv, .pdf, .doc ou .docx", e);
         }
+        try {
+            return deLinhas(linhas);
+        } catch (IllegalArgumentException semCabecalho) {
+            // Planilha sem cabecalho reconhecido: tenta achar "codigo descricao" em cada linha.
+            var texto = new StringBuilder();
+            for (var l : linhas) texto.append(String.join(" ", l)).append('\n');
+            try { return LeitorTabelaTexto.ler(texto.toString()); } catch (IllegalArgumentException e) { throw semCabecalho; }
+        }
+    }
+
+    static List<CatalogoController.Procedimento> deLinhas(List<List<String>> linhas) {
         for (int i = 0; i < Math.min(30, linhas.size()); i++) {
             var cab = linhas.get(i).stream().map(LeitorTabelaTuss::normalizar).toList();
             int codigo = indice(cab, c -> c.startsWith("codigo do termo") || c.equals("codigo") || c.startsWith("cod. tuss") || c.equals("codigo tuss") || c.equals("cod") || c.equals("id"));

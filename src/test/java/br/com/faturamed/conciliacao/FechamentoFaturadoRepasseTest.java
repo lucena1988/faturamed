@@ -104,6 +104,34 @@ class FechamentoFaturadoRepasseTest {
         assertThat(TipoProcedimento.classificar("", "40304361", "Hemograma")).isEqualTo(TipoProcedimento.EXAME);
         assertThat(TipoProcedimento.classificar("Consulta", "999", "Qualquer")).isEqualTo(TipoProcedimento.CONSULTA);
         assertThat(TipoProcedimento.classificar("", "123", "Taxa de sala")).isEqualTo(TipoProcedimento.OUTRO);
+        assertThat(TipoProcedimento.classificar("", "20010141", "Ecodopplercardiograma Transtoracico")).isEqualTo(TipoProcedimento.EXAME);
+    }
+
+    @Test
+    void tabelaTussCadastradaDecideOTipo() {
+        try {
+            var tabela = java.util.Map.of(
+                    "20104090", new TipoProcedimento.Referencia("TUSS", "Ecocardiograma transtoracico"),
+                    "40101010", new TipoProcedimento.Referencia("TUSS", "ECG convencional"),
+                    "20010141", new TipoProcedimento.Referencia("AMB_92", "Bidimensional com mapeamento de fluxo a cores"),
+                    "28040040", new TipoProcedimento.Referencia("AMB_92", "Anticorpo Anti-A e B"),
+                    "20020016", new TipoProcedimento.Referencia("AMB_92", "Cardioversao eletrica eletiva"),
+                    "20010028", new TipoProcedimento.Referencia("TUSS", "Descricao sem pista"));
+            TipoProcedimento.usarCatalogo(c -> java.util.Optional.ofNullable(tabela.get(c)));
+            // Codigo no catalogo prevalece sobre a coluna Tipo e o nome digitado na planilha.
+            assertThat(TipoProcedimento.classificar("Consulta", "2.01.04.09-0", "Proc. 1")).isEqualTo(TipoProcedimento.EXAME);
+            assertThat(TipoProcedimento.classificar("Visita", "40101010", "Visita")).isEqualTo(TipoProcedimento.EXAME);
+            assertThat(TipoProcedimento.classificar("Consulta", "999", "Qualquer")).isEqualTo(TipoProcedimento.CONSULTA);
+            // AMB: o grupo do codigo decide, mesmo com descricao sem pista ou nome generico na planilha.
+            assertThat(TipoProcedimento.classificar("", "20.01.014-1", "Procedimento")).isEqualTo(TipoProcedimento.EXAME);
+            assertThat(TipoProcedimento.classificar("", "28040040", "Procedimento")).isEqualTo(TipoProcedimento.EXAME);
+            // Grupo terapeutico da AMB nao vira exame.
+            assertThat(TipoProcedimento.classificar("", "20020016", "Procedimento")).isEqualTo(TipoProcedimento.OUTRO);
+            // A regra da AMB nao se aplica a codigo achado na TUSS.
+            assertThat(TipoProcedimento.classificar("", "20010028", "Procedimento")).isEqualTo(TipoProcedimento.OUTRO);
+        } finally {
+            TipoProcedimento.usarCatalogo(null);
+        }
     }
 
     @Test

@@ -1,0 +1,66 @@
+/* Layout responsivo: em telas ate 1080px (meia tela, tablet, celular) o menu lateral vira uma
+   gaveta que abre pelo botao da barra superior; o conteudo ocupa a largura toda. */
+.fm-barra-movel, .fm-menu-fundo { display: none; }
+
+@media (max-width: 1080px) {
+  html, body { overflow-x: hidden; }
+  .app-shell, .sidebar-recolhida .app-shell { display: block; }
+  .app-shell > main, .page-content { min-width: 0; width: 100%; max-width: 100%; }
+
+  .fm-barra-movel {
+    position: sticky; top: 0; z-index: 900;
+    display: flex; align-items: center; gap: 10px;
+    min-height: 56px; padding: 8px 72px 8px 12px;
+    background: var(--surface); border-bottom: 1px solid var(--line);
+  }
+  .fm-barra-movel .fm-menu-botao {
+    display: inline-grid; place-items: center; flex: 0 0 42px; width: 42px; height: 42px; padding: 0;
+    color: var(--primary-strong); background: var(--primary-soft); border: 0; border-radius: var(--radius, 10px); cursor: pointer;
+  }
+  .fm-barra-movel .fm-menu-botao svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+  .fm-barra-movel .fm-marca { display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--primary-strong); text-decoration: none; font-weight: 700; font-size: 17px; }
+
+  .sidebar, .sidebar-recolhida .sidebar {
+    position: fixed; top: 0; left: 0; bottom: 0; z-index: 1000;
+    width: min(300px, 86vw); height: 100vh; height: 100dvh;
+    padding: 16px 14px; overflow-y: auto; overscroll-behavior: contain;
+    transform: translateX(-105%); transition: transform .22s ease; visibility: hidden;
+    box-shadow: 0 0 40px rgba(0, 0, 0, .25);
+  }
+  .fm-menu-aberto .sidebar { transform: none; visibility: visible; }
+  .fm-menu-fundo { position: fixed; inset: 0; z-index: 999; background: rgba(10, 25, 35, .45); }
+  .fm-menu-aberto .fm-menu-fundo { display: block; }
+  .fm-menu-aberto body { overflow: hidden; }
+
+  /* dentro da gaveta o menu aparece sempre completo, com nomes, mesmo se estava recolhido no desktop */
+  .sidebar-recolhida .sidebar-top { flex-direction: row; }
+  .sidebar-recolhida .brand { justify-content: flex-start; padding: 8px 8px 8px; }
+  .sidebar .brand span:last-child, .sidebar-recolhida .brand span:last-child { display: block; font-size: inherit; }
+  .sidebar .nav-group-title, .sidebar-recolhida .nav-group-title { display: flex; }
+  .sidebar-recolhida .nav-group-items { padding: 2px 0 6px 10px; margin-left: 12px; border-left: 1px solid var(--line); }
+  .sidebar-recolhida .nav-group-title[aria-expanded="false"] + .nav-group-items { display: none; }
+  .sidebar-recolhida .nav-group + .nav-group { margin-top: 2px; padding-top: 0; border-top: 0; }
+  .sidebar .nav-item, .sidebar-recolhida .nav-item { justify-content: flex-start; font-size: 14px; padding: 8px 10px; }
+  .sidebar-recolhida .nav-count { display: inline-block; }
+  .sidebar-recolhida .nav-count[hidden] { display: none; }
+  .sidebar-recolhida .nav-item .nav-icon { width: auto; height: auto; flex-basis: auto; }
+  .sidebar-foot, .sidebar-recolhida .sidebar-foot { justify-content: flex-start; }
+  .sidebar-foot span:last-child, .sidebar-recolhida .sidebar-foot span:last-child { display: inline; }
+  /* o botao de recolher vira o "fechar" da gaveta */
+  .sidebar .sidebar-toggle { display: inline-grid; }
+  .sidebar .sidebar-toggle svg { transform: none; }
+
+  /* cabecalhos das paginas quebram linha em vez de estourar a largura */
+  main .topbar, main .conciliation-heading, main .account-heading { flex-wrap: wrap; gap: 12px; }
+  main table { max-width: 100%; }
+  main :is(.table-wrap, .table-scroll, .panel) { overflow-x: auto; }
+  img, svg, canvas, video { max-width: 100%; }
+}
+
+@media (max-width: 640px) {
+  main :is(.workspace, .conciliation-workspace, .account-workspace, .page-content) { padding-left: 14px; padding-right: 14px; }
+  main .topbar h1, main .conciliation-heading h1, main .account-heading h1 { font-size: 24px; }
+}
+
+@media (prefers-reduced-motion: reduce) { .sidebar { transition: none; } }
+@media print { .fm-barra-movel, .fm-menu-fundo { display: none !important; } }
