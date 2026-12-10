@@ -20,13 +20,14 @@
     <button class="text-button" type="button" id="repasse-limpar">Novo</button>
   </form>
   <p id="repasse-message" role="status" aria-live="polite"></p>
-  <details id="tuss-box" class="doctor-section"><summary><strong>Tabela TUSS</strong> · <span id="tuss-status">carregando...</span></summary>
-    <p>Importe a planilha oficial da ANS (Padrão TISS, tabela 22, procedimentos e eventos em saúde) em .xlsx, .xls ou .csv. A busca de exame/procedimento passa a usar a TUSS completa. Cada importação vira uma nova versão; vale sempre a mais recente.</p>
+  <details id="tuss-box" class="doctor-section"><summary><strong>Tabelas TUSS / AMB</strong> · <span id="tuss-status">carregando...</span></summary>
+    <p>Importe a TUSS (planilha oficial da ANS, Padrão TISS tabela 22) ou a AMB em .xlsx, .xls, .csv, .pdf, .doc ou .docx. Em PDF e Word, cada linha precisa começar pelo código seguido da descrição. O tipo do procedimento na importação e a busca de exame/procedimento usam essas tabelas (a TUSS tem prioridade). Cada importação vira uma nova versão; vale sempre a mais recente.</p>
     <form id="tuss-form" class="doctor-toolbar">
-      <label class="select-field">Versão<input name="versao" required maxlength="80" placeholder="Ex.: TUSS 202611"></label>
+      <label class="select-field">Tabela<select name="tabela"><option value="TUSS">TUSS</option><option value="AMB_92">AMB</option></select></label>
+      <label class="select-field">Versão<input name="versao" required maxlength="80" placeholder="Ex.: TUSS 202611 ou AMB 92"></label>
       <label class="select-field">Fonte<input name="fonte" maxlength="1000" placeholder="Ex.: ANS - Padrão TISS"></label>
-      <label class="select-field">Arquivo<input name="arquivo" type="file" accept=".xlsx,.xls,.csv,.txt" required></label>
-      <button class="primary-button" type="submit" id="tuss-enviar">Importar TUSS</button>
+      <label class="select-field">Arquivo<input name="arquivo" type="file" accept=".xlsx,.xls,.csv,.txt,.pdf,.doc,.docx" required></label>
+      <button class="primary-button" type="submit" id="tuss-enviar">Importar tabela</button>
     </form>
     <p id="tuss-message" role="status" aria-live="polite"></p>
   </details>

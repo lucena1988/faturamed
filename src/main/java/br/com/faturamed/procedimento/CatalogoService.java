@@ -41,12 +41,17 @@ public class CatalogoService {
                 """, request.procedimentos(), 500, (ps, procedimento) -> {
             ps.setLong(1, id);
             ps.setString(2, procedimento.codigo());
-            ps.setString(3, procedimento.descricao().trim());
+            ps.setString(3, semControle(procedimento.descricao()));
             ps.setObject(4, procedimento.inicioVigencia());
             ps.setObject(5, procedimento.fimVigencia());
         });
         return Map.of("id", id, "tabela", request.tabela(), "versao", request.versao().trim(),
                 "procedimentos", request.procedimentos().size());
+    }
+
+    /** PDF e Word podem trazer caracteres nulos e de controle, que o PostgreSQL nao aceita em texto. */
+    static String semControle(String texto) {
+        return texto.replaceAll("[\\p{Cntrl}\\x{FFFD}]", " ").replaceAll("\\s+", " ").trim();
     }
 
     /** Importa a tabela oficial (planilha ou CSV da ANS) como nova versao do catalogo. */
