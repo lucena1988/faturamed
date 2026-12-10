@@ -70,19 +70,7 @@ dialog::backdrop { background: var(--backdrop); }
   .sidebar-foot { margin-top: auto; }
 }
 
-@media (min-width: 721px) and (max-width: 1080px) {
-  .brand span:last-child { display: none; }
-  .nav-item.active { font-size: 0; }
-  .nav-group-title { font-size: 0; padding: 0; height: 1px; margin: 6px 12px; background: var(--line); }
-}
-
 @media (max-width: 720px) {
-  .sidebar { border-right: 0; border-bottom: 1px solid var(--line); }
-  .brand span:last-child { font-size: 14px; }
-  .nav-list { display: flex; flex-wrap: wrap; gap: 4px; }
-  .nav-group, .nav-group + .nav-group { display: contents; margin: 0; }
-  .nav-group-title { display: none; }
-  .nav-item { width: auto; flex: 1 0 52px; min-height: 42px; padding: 8px 4px; justify-content: center; }
   .conciliation-heading { flex-wrap: wrap; gap: 12px; }
   .conciliation-heading > div { width: 100%; }
 }
@@ -128,7 +116,6 @@ dialog::backdrop { background: var(--backdrop); }
 @media (max-width: 720px) {
   .cycle-strip { grid-template-columns: minmax(0, 1fr); }
   .cycle-stage { border-right: 0; }
-  .nav-count { display: none; }
 }
 #dashboard-view .attention-panel { grid-column: 1 / -1; }
 #dashboard-view .content-grid > .panel:not(.wide) { order: 2; }
@@ -145,16 +132,6 @@ dialog::backdrop { background: var(--backdrop); }
 .nav-group + .nav-group { margin-top: 2px; }
 .nav-group-items .nav-item { min-height: 34px; padding: 7px 10px; font-size: 14px; }
 
-@media (max-width: 1080px) {
-  .nav-group-title { display: none; }
-  .nav-group-title[aria-expanded="false"] + .nav-group-items { display: grid; }
-  .nav-group-items { padding: 0; margin: 0; border-left: 0; }
-  .nav-group + .nav-group { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line); }
-}
-@media (max-width: 720px) {
-  .nav-group-items, .nav-group-title[aria-expanded="false"] + .nav-group-items { display: contents; }
-  .nav-group + .nav-group { margin: 0; padding: 0; border: 0; }
-}
 
 /* Barra lateral compartilhada e opcao de recolher */
 .sidebar-top { display: flex; align-items: center; gap: 6px; border-bottom: 0; }
@@ -180,12 +157,6 @@ dialog::backdrop { background: var(--backdrop); }
 .sidebar-recolhida .nav-item { justify-content: center; padding: 8px; font-size: 0; }
 .sidebar-recolhida .sidebar-foot { justify-content: center; }
 
-@media (max-width: 1080px) {
-  .sidebar-toggle { display: none; }
-}
-@media (max-width: 720px) {
-  .sidebar-recolhida .app-shell { display: block; }
-}
 
 /* widget "Mensagens recentes" do chat no menu lateral */
 .nav-chat { margin: 14px 4px 10px; padding: 10px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }

@@ -80,7 +80,7 @@
     : Promise.resolve(window.prompt(texto));
 
   // Estilos globais (componentes e cores por modulo) e grupo da pagina atual (usado na trilha do cabecalho)
-  for (const href of ['modulos.css?v=20261110-1', 'ui.css?v=20261112-semcomp', 'vidro.css?v=20261107-2', 'temas.css?v=20261107-1', 'efeitos.css?v=20261107-1', 'icones3d.css?v=20261108-1', 'tatil.css?v=20261108-1']) {
+  for (const href of ['modulos.css?v=20261110-1', 'ui.css?v=20261112-semcomp', 'vidro.css?v=20261107-2', 'temas.css?v=20261107-1', 'efeitos.css?v=20261107-1', 'icones3d.css?v=20261108-1', 'tatil.css?v=20261108-1', 'responsivo.css?v=20261210-1']) {
     if (document.querySelector(`link[href^="${href.split('?')[0]}"]`)) continue;
     const css = document.createElement('link');
     css.rel = 'stylesheet'; css.href = href;
@@ -143,7 +143,30 @@
     toggle.setAttribute('aria-expanded', String(!recolhida));
   }
   label();
+  // Telas ate 1080px: menu em gaveta, aberto pelo botao da barra superior (ver responsivo.css)
+  const movel = window.matchMedia('(max-width: 1080px)');
+  const barra = document.createElement('div');
+  barra.className = 'fm-barra-movel';
+  barra.innerHTML = `<button class="fm-menu-botao" type="button" aria-label="Abrir menu" aria-controls="sidebar-nav" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button><a class="fm-marca" href="inicio.html">FaturaMed</a>`;
+  const fundo = document.createElement('div');
+  fundo.className = 'fm-menu-fundo';
+  aside.before(barra);
+  aside.after(fundo);
+  const botaoMenu = barra.querySelector('button');
+  function gaveta(abrir) {
+    root.classList.toggle('fm-menu-aberto', abrir);
+    botaoMenu.setAttribute('aria-expanded', String(abrir));
+    if (movel.matches) { toggle.title = 'Fechar menu'; toggle.setAttribute('aria-label', 'Fechar menu'); }
+    if (abrir) aside.querySelector('.nav-item.active, .nav-item')?.focus({preventScroll: true});
+  }
+  botaoMenu.addEventListener('click', () => gaveta(true));
+  fundo.addEventListener('click', () => gaveta(false));
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && root.classList.contains('fm-menu-aberto')) { gaveta(false); botaoMenu.focus(); } });
+  aside.addEventListener('click', e => { if (movel.matches && e.target.closest('a.nav-item')) gaveta(false); });
+  movel.addEventListener('change', () => { gaveta(false); label(); });
+
   toggle.addEventListener('click', () => {
+    if (movel.matches) { gaveta(false); return; }
     const recolhida = root.classList.toggle('sidebar-recolhida');
     try { localStorage.setItem(key, recolhida ? '1' : '0'); } catch (_) {}
     label();

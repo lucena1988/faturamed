@@ -624,27 +624,6 @@ td {
 }
 
 @media (max-width: 1080px) {
-  .app-shell {
-    grid-template-columns: 88px minmax(0, 1fr);
-  }
-
-  .brand span:last-child,
-  .nav-item:not(.active) {
-    font-size: 0;
-  }
-
-  .nav-item {
-    justify-content: center;
-  }
-
-  .sidebar-foot {
-    justify-content: center;
-  }
-
-  .sidebar-foot span:last-child {
-    display: none;
-  }
-
   .kpi-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -656,39 +635,6 @@ td {
 }
 
 @media (max-width: 720px) {
-  .app-shell {
-    display: block;
-  }
-
-  .sidebar {
-    position: static;
-    height: auto;
-    padding: 12px;
-  }
-
-  .brand {
-    padding-bottom: 12px;
-  }
-
-  .brand span:last-child {
-    display: block;
-  }
-
-  .nav-list {
-    grid-template-columns: repeat(5, minmax(0, 1fr));
-    margin-top: 12px;
-  }
-
-  .nav-item {
-    min-height: 52px;
-    padding: 8px;
-    font-size: 0;
-  }
-
-  .sidebar-foot {
-    display: none;
-  }
-
   .workspace {
     padding: 16px;
   }
