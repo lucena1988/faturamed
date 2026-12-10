@@ -27,6 +27,7 @@
   const selMedicos = new Set();
   const selExames = new Set();
   const fmtData = d => d ? new Date(d + 'T00:00').toLocaleDateString('pt-BR') : '';
+  const hojeLocal = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 
   const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'})[c]);
   const sem = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
@@ -333,7 +334,7 @@
       legadoTemFoto = !!l.temFoto && anexosSalvos.length === 0;
     } else {
       lote = null; itens = [];
-      f.elements.dataProducao.value = new Date().toISOString().slice(0, 10);
+      f.elements.dataProducao.value = hojeLocal();
       dataPadraoAtual = f.elements.dataProducao.value;
     }
     renderMedicos(); renderExames();
@@ -444,7 +445,7 @@
     // com um único médico/exame selecionado, as etiquetas assumem esse valor
     const medUnico = selMedicos.size === 1 ? [...selMedicos][0] : null;
     const exUnico = selExames.size === 1 ? [...selExames][0] : null;
-    const dataPadrao = $('#cabecalho').elements.dataProducao.value || dataPadraoAtual;
+    const dataPadrao = $('#cabecalho').elements.dataProducao.value || '';
     for (const it of itens) {
       if (medUnico && !it.medicoId) it.medicoId = medUnico;
       if (exUnico && !it.exameId) it.exameId = exUnico;
@@ -502,7 +503,7 @@
   function novoItem(nr, origem) {
     return {id: null, nrAtendimento: nr, dataHoraAtendimento: '', paciente: '', prontuario: '', dataNascimento: '', filiacao: '', convenio: '', convenioCodigo: '', plano: '',
       carteirinha: '', guia: '', senha: '', nrPrescricao: '', procedimento: '', medicoSolicitante: '', origem, pendenteRevisao: true, medicoId: null, exameId: null,
-      dataRealizacao: $('#cabecalho').elements.dataProducao.value || dataPadraoAtual || ''};
+      dataRealizacao: $('#cabecalho').elements.dataProducao.value || ''};
   }
 
   async function adicionarRapido(e) {
@@ -643,7 +644,7 @@
             const r = await api('/api/producao/ocr', {method: 'POST', body: fd});
             preencherCabecalho(r.cabecalho);
             const lidos = Array.isArray(r.itens) ? r.itens : [];
-            const dataPadraoLote = $('#cabecalho').elements.dataProducao.value || dataPadraoAtual || '';
+            const dataPadraoLote = $('#cabecalho').elements.dataProducao.value || '';
             for (const it of lidos) {
               it.exameId = sugerirExame(it.procedimento) || sugerirExame(r.cabecalho?.tipoAgenda);
               if (!it.dataRealizacao && dataPadraoLote) it.dataRealizacao = dataPadraoLote;
@@ -895,14 +896,16 @@
   }));
   // alterar a data padrão do cabeçalho atualiza apenas etiquetas que ainda seguiam a data padrão anterior
   $('#cabecalho').elements.dataProducao.addEventListener('change', e => {
-    const nova = e.target.value;
-    if (nova) {
-      for (const it of itens) {
+    const nova = e.target.value || '';
+    for (const it of itens) {
+      if (nova) {
         if (!it.dataRealizacao || it.dataRealizacao === dataPadraoAtual) it.dataRealizacao = nova;
+      } else if (dataPadraoAtual && it.dataRealizacao === dataPadraoAtual) {
+        it.dataRealizacao = '';
       }
-      dataPadraoAtual = nova;
-      renderItens();
     }
+    dataPadraoAtual = nova;
+    renderItens();
   });
   $('#box-data-bloco').addEventListener('toggle', e => {
     if (!e.target.open) return;
