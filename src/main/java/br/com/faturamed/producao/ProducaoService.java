@@ -18,7 +18,7 @@ public class ProducaoService {
     public static final Set<String> STATUS = Set.of("RASCUNHO", "CONFERIDO", "ENVIADO");
 
     public record Resumo(long id, long hospitalId, String hospital, String medicos, String exames, LocalDate dataProducao,
-            String periodo, String status, int itens, int pendentes, boolean temFoto, Long fechamentoId) {}
+            LocalDate dataInicio, LocalDate dataFim, String periodo, String status, int itens, int pendentes, boolean temFoto, Long fechamentoId) {}
     public record Lote(long id, long hospitalId, String hospital, List<Long> medicoIds, List<Long> exameIds, LocalDate dataProducao,
             String periodo, String tipoAgenda, String auxiliar, String observacao, String status, boolean temFoto,
             long versao, List<Item> itens) {}
@@ -27,7 +27,17 @@ public class ProducaoService {
             @Size(max = 180) String filiacao, @Size(max = 120) String convenio, @Size(max = 20) String convenioCodigo,
             @Size(max = 120) String plano, @Size(max = 40) String carteirinha, @Size(max = 40) String guia,
             @Size(max = 40) String senha, @Size(max = 30) String nrPrescricao, @Size(max = 180) String procedimento,
-            @Size(max = 180) String medicoSolicitante, String origem, boolean pendenteRevisao, Long medicoId, Long exameId) {}
+            @Size(max = 180) String medicoSolicitante, String origem, boolean pendenteRevisao, Long medicoId, Long exameId,
+            LocalDate dataRealizacao) {
+        public Item(Long id, String nrAtendimento, String dataHoraAtendimento, String paciente, String prontuario,
+                String dataNascimento, String filiacao, String convenio, String convenioCodigo, String plano,
+                String carteirinha, String guia, String senha, String nrPrescricao, String procedimento,
+                String medicoSolicitante, String origem, boolean pendenteRevisao, Long medicoId, Long exameId) {
+            this(id, nrAtendimento, dataHoraAtendimento, paciente, prontuario, dataNascimento, filiacao, convenio,
+                    convenioCodigo, plano, carteirinha, guia, senha, nrPrescricao, procedimento, medicoSolicitante,
+                    origem, pendenteRevisao, medicoId, exameId, null);
+        }
+    }
     public record Cabecalho(@NotNull Long hospitalId, @NotNull @Size(min = 1, message = "Selecione ao menos um medico") List<Long> medicoIds,
             List<Long> exameIds, @NotNull LocalDate dataProducao, @NotBlank String periodo, @Size(max = 120) String tipoAgenda,
             @Size(max = 120) String auxiliar, @Size(max = 500) String observacao, @NotNull @PositiveOrZero Long versao) {}
@@ -47,6 +57,8 @@ public class ProducaoService {
 
     private static final String SELECT_LOTE = """
             select l.*, h.nome hospital, (l.foto is not null) tem_foto,
+                   coalesce((select min(coalesce(i.data_realizacao, l.data_producao)) from producao_item i where i.lote_id=l.id), l.data_producao) data_inicio,
+                   coalesce((select max(coalesce(i.data_realizacao, l.data_producao)) from producao_item i where i.lote_id=l.id), l.data_producao) data_fim,
                    (select string_agg(m.nome, ', ' order by m.nome) from producao_lote_medico lm join medico_cadastro m on m.id=lm.medico_id where lm.lote_id=l.id) medicos,
                    (select string_agg(e.nome, ', ' order by e.nome) from producao_lote_exame le join producao_exame_tipo e on e.id=le.exame_id where le.lote_id=l.id) exames,
                    (select count(*) from producao_item i where i.lote_id=l.id) itens,
@@ -63,40 +75,59 @@ public class ProducaoService {
     public List<Resumo> listar(LocalDate de, LocalDate ate, Long hospitalId, Long medicoId, Long exameId, String status) {
         StringBuilder sql = new StringBuilder(SELECT_LOTE).append(" where 1=1");
         List<Object> args = new ArrayList<>();
-        if (de != null) { sql.append(" and l.data_producao>=?"); args.add(de); }
-        if (ate != null) { sql.append(" and l.data_producao<=?"); args.add(ate); }
+        if (de != null && ate != null) {
+            sql.append(" and (l.data_producao between ? and ? or exists(select 1 from producao_item i where i.lote_id=l.id and coalesce(i.data_realizacao, l.data_producao) between ? and ?))");
+            args.add(de); args.add(ate); args.add(de); args.add(ate);
+        } else if (de != null) {
+            sql.append(" and (l.data_producao>=? or exists(select 1 from producao_item i where i.lote_id=l.id and coalesce(i.data_realizacao, l.data_producao)>=?))");
+            args.add(de); args.add(de);
+        } else if (ate != null) {
+            sql.append(" and (l.data_producao<=? or exists(select 1 from producao_item i where i.lote_id=l.id and coalesce(i.data_realizacao, l.data_producao)<=?))");
+            args.add(ate); args.add(ate);
+        }
         if (hospitalId != null) { sql.append(" and l.hospital_id=?"); args.add(hospitalId); }
         if (medicoId != null) { sql.append(" and exists(select 1 from producao_lote_medico lm where lm.lote_id=l.id and lm.medico_id=?)"); args.add(medicoId); }
         // exame: lote que tem o exame na folha ou em alguma etiqueta
         if (exameId != null) { sql.append(" and (exists(select 1 from producao_lote_exame le where le.lote_id=l.id and le.exame_id=?) or exists(select 1 from producao_item i where i.lote_id=l.id and i.exame_id=?))"); args.add(exameId); args.add(exameId); }
         if (status != null && !status.isBlank()) { sql.append(" and l.status=?"); args.add(status); }
         sql.append(" order by l.data_producao desc, l.id desc limit 500");
-        return jdbc.query(sql.toString(), (r, n) -> new Resumo(r.getLong("id"), r.getLong("hospital_id"), r.getString("hospital"),
-                Objects.toString(r.getString("medicos"), ""), Objects.toString(r.getString("exames"), ""),
-                r.getObject("data_producao", LocalDate.class), r.getString("periodo"), r.getString("status"),
-                r.getInt("itens"), r.getInt("pendentes"), r.getBoolean("tem_foto"), (Long) r.getObject("fechamento_id", Long.class)), args.toArray());
+        return jdbc.query(sql.toString(), (r, n) -> {
+            LocalDate dp = r.getObject("data_producao", LocalDate.class);
+            LocalDate di = r.getObject("data_inicio", LocalDate.class);
+            LocalDate df = r.getObject("data_fim", LocalDate.class);
+            return new Resumo(r.getLong("id"), r.getLong("hospital_id"), r.getString("hospital"),
+                    Objects.toString(r.getString("medicos"), ""), Objects.toString(r.getString("exames"), ""),
+                    dp, di != null ? di : dp, df != null ? df : dp, r.getString("periodo"), r.getString("status"),
+                    r.getInt("itens"), r.getInt("pendentes"), r.getBoolean("tem_foto"), (Long) r.getObject("fechamento_id", Long.class));
+        }, args.toArray());
     }
 
     @Transactional(readOnly = true)
     public Lote buscar(long id) {
-        List<Lote> lotes = jdbc.query(SELECT_LOTE + " where l.id=?", (r, n) -> new Lote(r.getLong("id"), r.getLong("hospital_id"),
-                r.getString("hospital"), ids("select medico_id from producao_lote_medico where lote_id=? order by medico_id", id),
-                ids("select exame_id from producao_lote_exame where lote_id=? order by exame_id", id),
-                r.getObject("data_producao", LocalDate.class), r.getString("periodo"), r.getString("tipo_agenda"), r.getString("auxiliar"),
-                r.getString("observacao"), r.getString("status"), r.getBoolean("tem_foto"), r.getLong("versao"), itens(id)), id);
+        List<Lote> lotes = jdbc.query(SELECT_LOTE + " where l.id=?", (r, n) -> {
+            LocalDate dataPadrao = r.getObject("data_producao", LocalDate.class);
+            return new Lote(r.getLong("id"), r.getLong("hospital_id"),
+                    r.getString("hospital"), ids("select medico_id from producao_lote_medico where lote_id=? order by medico_id", id),
+                    ids("select exame_id from producao_lote_exame where lote_id=? order by exame_id", id),
+                    dataPadrao, r.getString("periodo"), r.getString("tipo_agenda"), r.getString("auxiliar"),
+                    r.getString("observacao"), r.getString("status"), r.getBoolean("tem_foto"), r.getLong("versao"), itens(id, dataPadrao));
+        }, id);
         if (lotes.isEmpty()) throw new RecursoNaoEncontradoException("Lote de producao nao encontrado");
         return lotes.get(0);
     }
 
     private List<Long> ids(String sql, long id) { return jdbc.queryForList(sql, Long.class, id); }
 
-    private List<Item> itens(long loteId) {
-        return jdbc.query("select * from producao_item where lote_id=? order by ordem, id", (r, n) -> new Item(r.getLong("id"),
-                r.getString("nr_atendimento"), r.getString("data_hora_atendimento"), r.getString("paciente"), r.getString("prontuario"),
-                r.getString("data_nascimento"), r.getString("filiacao"), r.getString("convenio"), r.getString("convenio_codigo"),
-                r.getString("plano"), cripto.decifrar(r.getString("carteirinha")), cripto.decifrar(r.getString("guia")), cripto.decifrar(r.getString("senha")), r.getString("nr_prescricao"),
-                r.getString("procedimento"), r.getString("medico_solicitante"), r.getString("origem"), r.getBoolean("pendente_revisao"),
-                (Long) r.getObject("medico_id", Long.class), (Long) r.getObject("exame_id", Long.class)), loteId);
+    private List<Item> itens(long loteId, LocalDate dataPadrao) {
+        return jdbc.query("select * from producao_item where lote_id=? order by ordem, id", (r, n) -> {
+            LocalDate dr = r.getObject("data_realizacao", LocalDate.class);
+            return new Item(r.getLong("id"),
+                    r.getString("nr_atendimento"), r.getString("data_hora_atendimento"), r.getString("paciente"), r.getString("prontuario"),
+                    r.getString("data_nascimento"), r.getString("filiacao"), r.getString("convenio"), r.getString("convenio_codigo"),
+                    r.getString("plano"), cripto.decifrar(r.getString("carteirinha")), cripto.decifrar(r.getString("guia")), cripto.decifrar(r.getString("senha")), r.getString("nr_prescricao"),
+                    r.getString("procedimento"), r.getString("medico_solicitante"), r.getString("origem"), r.getBoolean("pendente_revisao"),
+                    (Long) r.getObject("medico_id", Long.class), (Long) r.getObject("exame_id", Long.class), dr != null ? dr : dataPadrao);
+        }, loteId);
     }
 
     /** Cria (id null) ou atualiza o lote inteiro: cabecalho + lista completa de itens (cada etiqueta = um item). */
@@ -148,11 +179,12 @@ public class ProducaoService {
             jdbc.update("""
                     insert into producao_item(lote_id,ordem,nr_atendimento,data_hora_atendimento,paciente,prontuario,data_nascimento,filiacao,
                     convenio,convenio_codigo,plano,carteirinha,guia,senha,nr_prescricao,procedimento,medico_solicitante,origem,pendente_revisao,
-                    medico_id,exame_id) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""", id, ordem++, i.nrAtendimento().replaceAll("\\s", ""),
+                    medico_id,exame_id,data_realizacao) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""", id, ordem++, i.nrAtendimento().replaceAll("\\s", ""),
                     txt(i.dataHoraAtendimento()), txt(i.paciente()), txt(i.prontuario()), txt(i.dataNascimento()), txt(i.filiacao()),
                     txt(i.convenio()), txt(i.convenioCodigo()), txt(i.plano()), cripto.cifrar(txt(i.carteirinha())), cripto.cifrar(txt(i.guia())), cripto.cifrar(txt(i.senha())),
                     txt(i.nrPrescricao()), txt(i.procedimento()), txt(i.medicoSolicitante()), origem, i.pendenteRevisao(),
-                    i.medicoId() != null ? i.medicoId() : medicoUnico, i.exameId() != null ? i.exameId() : exameUnico);
+                    i.medicoId() != null ? i.medicoId() : medicoUnico, i.exameId() != null ? i.exameId() : exameUnico,
+                    i.dataRealizacao() != null ? i.dataRealizacao() : c.dataProducao());
         }
         return buscar(id);
     }
@@ -291,7 +323,7 @@ public class ProducaoService {
         List<Object> args = new ArrayList<>(lista);
         args.add(ignorarLoteId == null ? -1L : ignorarLoteId);
         return jdbc.query("""
-                select distinct i.nr_atendimento, l.id, l.data_producao, h.nome hospital
+                select distinct i.nr_atendimento, l.id, coalesce(i.data_realizacao, l.data_producao) data_producao, h.nome hospital
                 from producao_item i join producao_lote l on l.id=i.lote_id join hospital_cadastro h on h.id=l.hospital_id
                 where i.nr_atendimento in (%s) and l.id<>? order by i.nr_atendimento, l.id""".formatted(marcadores),
                 (r, n) -> new Duplicidade(r.getString(1), r.getLong(2), r.getObject(3, LocalDate.class), r.getString(4)),

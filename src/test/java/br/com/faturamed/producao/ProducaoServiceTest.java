@@ -59,9 +59,23 @@ class ProducaoServiceTest {
         verify(jdbc).update("insert into producao_lote_medico(lote_id,medico_id) values(?,?)", 30L, 5L);
         verify(jdbc).update("insert into producao_lote_exame(lote_id,exame_id) values(?,?)", 30L, 7L);
         verify(cripto).cifrar("CART");
-        // atendimento sem espacos, origem padrao MANUAL e medico/exame herdados do lote
+        // atendimento sem espacos, origem padrao MANUAL e medico/exame/data herdados do lote
         verify(jdbc).update(contains("insert into producao_item"), eq(30L), eq(0), eq("1234567"), any(), eq("Paciente"), any(), any(), any(), any(), any(), any(),
-                eq("enc:CART"), any(), any(), any(), any(), any(), eq("MANUAL"), eq(false), eq(5L), eq(7L));
+                eq("enc:CART"), any(), any(), any(), any(), any(), eq("MANUAL"), eq(false), eq(5L), eq(7L), eq(DIA));
+    }
+
+    @Test
+    void preservaDataRealizacaoPropriaDaEtiquetaEHerdaDataPadraoQuandoNula() {
+        LocalDate dataEtiqueta = LocalDate.of(2026, 10, 3);
+        when(jdbc.queryForObject(contains("insert into producao_lote"), eq(Long.class), any(Object[].class))).thenReturn(35L);
+        lote(35, "RASCUNHO", List.of(7L));
+        var comData = new ProducaoService.Item(null, "1111111", "", "Paciente 1", "", "", "", "", "", "", "", "", "", "", "", "", "OCR", false, 5L, 7L, dataEtiqueta);
+        var semData = item("2222222", "Paciente 2", 5L, 7L, false);
+        service.salvar(null, salvar("MANHA", List.of(5L), List.of(7L), 0, comData, semData), "operador");
+        verify(jdbc).update(contains("insert into producao_item"), eq(35L), eq(0), eq("1111111"), any(), eq("Paciente 1"), any(), any(), any(), any(), any(), any(),
+                any(), any(), any(), any(), any(), any(), eq("OCR"), eq(false), eq(5L), eq(7L), eq(dataEtiqueta));
+        verify(jdbc).update(contains("insert into producao_item"), eq(35L), eq(1), eq("2222222"), any(), eq("Paciente 2"), any(), any(), any(), any(), any(), any(),
+                any(), any(), any(), any(), any(), any(), eq("MANUAL"), eq(false), eq(5L), eq(7L), eq(DIA));
     }
 
     @Test
@@ -87,7 +101,7 @@ class ProducaoServiceTest {
         verify(jdbc).update("delete from producao_item where lote_id=?", 34L);
         verify(historico).lote(34L, "ALTERADA", "Lote salvo: 1 etiqueta(s) (antes 2)", "u");
         verify(jdbc).update(contains("insert into producao_item"), eq(34L), eq(0), eq("1234567"), any(), any(), any(), any(), any(), any(), any(), any(),
-                any(), any(), any(), any(), any(), any(), eq("OCR"), eq(false), eq(5L), isNull());
+                any(), any(), any(), any(), any(), any(), eq("OCR"), eq(false), eq(5L), isNull(), eq(DIA));
     }
 
     // ------------------------------------------------------------------ status

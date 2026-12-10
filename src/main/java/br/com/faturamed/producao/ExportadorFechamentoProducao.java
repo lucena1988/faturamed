@@ -17,7 +17,7 @@ public class ExportadorFechamentoProducao {
     private static final Map<String, String> PERIODOS = Map.of("MANHA", "Manhã", "TARDE", "Tarde", "NOITE", "Noite", "INTEGRAL", "Integral");
 
     /** Campos enviados ao hospital na aba Etiquetas. */
-    static final List<String> COLUNAS_ETIQUETAS = List.of("Data", "Atendimento", "Nome", "Tipo de exame", "Período", "Quantidade", "Valor");
+    static final List<String> COLUNAS_ETIQUETAS = List.of("Data", "Médico", "Atendimento", "Nome", "Tipo de exame", "Período", "Quantidade", "Valor");
 
     public byte[] exportar(FechamentoProducaoService.Detalhe d) {
         try (Workbook wb = new XSSFWorkbook(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
@@ -69,15 +69,15 @@ public class ExportadorFechamentoProducao {
             BigDecimal somaEtiquetas = BigDecimal.ZERO;
             for (var e : d.etiquetas().stream().filter(x -> "INCLUIDA".equals(x.situacao())).toList()) {
                 BigDecimal v = e.valor() == null ? BigDecimal.ZERO : e.valor();
-                Row row = linha(et, r++, null, e.data().format(DATA), e.nrAtendimento(), e.paciente(), e.exame(),
+                Row row = linha(et, r++, null, e.data().format(DATA), e.medico(), e.nrAtendimento(), e.paciente(), e.exame(),
                         PERIODOS.getOrDefault(e.periodo(), e.periodo()), 1);
-                valor(row, 6, v, moeda);
+                valor(row, 7, v, moeda);
                 somaEtiquetas = somaEtiquetas.add(v);
             }
             int ultima = Math.max(0, r - 1);
             BigDecimal fixos = f.total() == null ? BigDecimal.ZERO : f.total().subtract(somaEtiquetas);
-            if (fixos.signum() != 0) valor(linha(et, r++, null, "Fixo mensal (não vinculado a etiquetas)"), 6, fixos, moeda);
-            valor(linha(et, r, cab, "TOTAL"), 6, f.total(), moedaNegrito);
+            if (fixos.signum() != 0) valor(linha(et, r++, null, "Fixo mensal (não vinculado a etiquetas)"), 7, fixos, moeda);
+            valor(linha(et, r, cab, "TOTAL"), 7, f.total(), moedaNegrito);
             et.setAutoFilter(new CellRangeAddress(0, ultima, 0, COLUNAS_ETIQUETAS.size() - 1));
             ajustar(et, COLUNAS_ETIQUETAS.size());
 

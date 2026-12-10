@@ -23,8 +23,11 @@
   let exibirFaltas = false; // liga o destaque de problemas após a 1ª tentativa de conferir
   let medicos = [];
   let exames = [];
+  let dataPadraoAtual = '';
   const selMedicos = new Set();
   const selExames = new Set();
+  const fmtData = d => d ? new Date(d + 'T00:00').toLocaleDateString('pt-BR') : '';
+  const hojeLocal = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 
   const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'})[c]);
   const sem = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
@@ -71,7 +74,7 @@
       render(); renderItens();
     });
   }
-  document.addEventListener('click', e => document.querySelectorAll('.prod-multi details[open]').forEach(d => { if (!d.contains(e.target)) d.open = false; }));
+  document.addEventListener('click', e => document.querySelectorAll('.prod-multi details[open], .prod-colunas[open]').forEach(d => { if (!d.contains(e.target)) d.open = false; }));
 
   async function adicionarExame() {
     const campo = $('#novo-exame');
@@ -89,12 +92,17 @@
     const lotes = await api('/api/producao/lotes?' + p);
     renderCards(lotes, p.toString() !== '');
     lotesAtuais = lotes;
-    $('#lotes').innerHTML = lotes.length ? lotes.map(l => `<tr data-id="${l.id}" tabindex="0">
-      <td class="pl-sel">${l.status === 'CONFERIDO' ? `<input type="checkbox" data-sel="${l.id}" aria-label="Selecionar lote de ${new Date(l.dataProducao + 'T00:00').toLocaleDateString('pt-BR')}">` : ''}</td>
-      <td>${new Date(l.dataProducao + 'T00:00').toLocaleDateString('pt-BR')}</td><td>${PERIODOS[l.periodo] || l.periodo}</td>
+    $('#lotes').innerHTML = lotes.length ? lotes.map(l => {
+      const multiData = l.dataInicio && l.dataFim && l.dataInicio !== l.dataFim;
+      const textoData = multiData ? `${fmtData(l.dataInicio)} a ${fmtData(l.dataFim)}` : fmtData(l.dataProducao);
+      const tituloData = multiData ? `title="Lote com exames de várias datas (data padrão: ${fmtData(l.dataProducao)})"` : '';
+      return `<tr data-id="${l.id}" tabindex="0">
+      <td class="pl-sel">${l.status === 'CONFERIDO' ? `<input type="checkbox" data-sel="${l.id}" aria-label="Selecionar lote de ${fmtData(l.dataProducao)}">` : ''}</td>
+      <td ${tituloData}>${textoData}</td><td>${PERIODOS[l.periodo] || l.periodo}</td>
       <td>${esc(l.hospital)}</td><td>${window.fmTatil ? fmTatil.pessoas(l.medicos) : esc(l.medicos)}</td><td>${esc(l.exames)}</td><td class="fm-num">${l.itens}</td>
       <td class="fm-num">${l.pendentes ? fmUi.status(l.pendentes, 'ambar') : '0'}</td><td>${fmUi.status(STATUS[l.status], COR_STATUS[l.status])}</td>
-      <td>${l.status === 'ENVIADO' && l.fechamentoId ? `<a class="secondary-button pl-planilha" href="/api/producao/fechamentos/${Number(l.fechamentoId)}/planilha" title="Planilha do fechamento nº ${Number(l.fechamentoId)}">Planilha</a>` : ''}</td></tr>`).join('')
+      <td>${l.status === 'ENVIADO' && l.fechamentoId ? `<a class="secondary-button pl-planilha" href="/api/producao/fechamentos/${Number(l.fechamentoId)}/planilha" title="Baixar planilha consolidada do fechamento nº ${Number(l.fechamentoId)}">Planilha #${Number(l.fechamentoId)}</a>` : ''}</td></tr>`;
+    }).join('')
       : fmUi.vazio(10, p.toString()
         ? {titulo: 'Nenhum lote com esses filtros', texto: 'Ajuste o período, hospital ou status.', icone: 'busca'}
         : {titulo: 'Nenhum lote lançado ainda', texto: 'Lance o primeiro lote com as etiquetas recebidas do hospital.'});
@@ -318,14 +326,16 @@
       ]);
       lote = {id: l.id, versao: l.versao, status: l.status};
       for (const k of ['hospitalId', 'dataProducao', 'periodo', 'auxiliar', 'observacao']) f.elements[k].value = l[k] ?? '';
+      dataPadraoAtual = f.elements.dataProducao.value || '';
       l.medicoIds.forEach(m => selMedicos.add(m));
       l.exameIds.forEach(e => selExames.add(e));
-      itens = l.itens;
+      itens = l.itens.map(it => ({...it, dataRealizacao: it.dataRealizacao || dataPadraoAtual}));
       anexosSalvos = Array.isArray(anexos) ? anexos : [];
       legadoTemFoto = !!l.temFoto && anexosSalvos.length === 0;
     } else {
       lote = null; itens = [];
-      f.elements.dataProducao.value = new Date().toISOString().slice(0, 10);
+      f.elements.dataProducao.value = hojeLocal();
+      dataPadraoAtual = f.elements.dataProducao.value;
     }
     renderMedicos(); renderExames();
     mostrar('lote');
@@ -351,7 +361,7 @@
   function guardarRascunho() {
     if (!sujo) return;
     const f = $('#cabecalho').elements;
-    const itensLimpos = itens.map(({_ocrOrig, ...resto}) => resto);
+    const itensLimpos = itens.map(({_ocrOrig, ...resto}) => ({...resto, dataRealizacao: resto.dataRealizacao || c.dataProducao || null}));
     const dados = {quando: Date.now(), versao: lote?.versao ?? 0, itens: itensLimpos, medicos: [...selMedicos], exames: [...selExames],
       cabecalho: Object.fromEntries(['hospitalId', 'dataProducao', 'periodo', 'auxiliar', 'observacao'].map(k => [k, f[k].value]))};
     // rascunho fica so nesta aba (sessionStorage): some ao fechar o navegador e ao sair do sistema
@@ -370,9 +380,10 @@
     if (!restaurar) { descartarRascunho(id); return; }
     const f = $('#cabecalho').elements;
     for (const [k, v] of Object.entries(r.cabecalho || {})) if (f[k]) f[k].value = v;
+    dataPadraoAtual = f.dataProducao.value || '';
     selMedicos.clear(); (r.medicos || []).forEach(m => selMedicos.add(m));
     selExames.clear(); (r.exames || []).forEach(e => selExames.add(e));
-    itens = r.itens;
+    itens = r.itens.map(it => ({...it, dataRealizacao: it.dataRealizacao || dataPadraoAtual}));
     renderMedicos(); renderExames();
     sujo = true;
     msg('Rascunho recuperado. Confira e salve o lote.');
@@ -417,6 +428,7 @@
     $('#btn-enviar').hidden = true; // o envio acontece pelo Fechamento e envio
     $('#btn-reabrir').hidden = !lote || st === 'RASCUNHO';
     $('#btn-excluir').hidden = !lote || bloqueado;
+    $('#box-data-bloco').hidden = bloqueado;
     renderGaleria();
     renderItens();
   }
@@ -433,11 +445,13 @@
     // com um único médico/exame selecionado, as etiquetas assumem esse valor
     const medUnico = selMedicos.size === 1 ? [...selMedicos][0] : null;
     const exUnico = selExames.size === 1 ? [...selExames][0] : null;
+    const dataPadrao = $('#cabecalho').elements.dataProducao.value || '';
     for (const it of itens) {
       if (medUnico && !it.medicoId) it.medicoId = medUnico;
       if (exUnico && !it.exameId) it.exameId = exUnico;
       if (it.medicoId && !selMedicos.has(it.medicoId)) it.medicoId = medUnico;
       if (it.exameId && !selExames.has(it.exameId)) it.exameId = exUnico;
+      if (!it.dataRealizacao && dataPadrao) it.dataRealizacao = dataPadrao;
     }
     const vistos = new Map();
     const dis = bloqueado ? 'disabled' : '';
@@ -448,38 +462,48 @@
       const semVinculo = !it.medicoId || (selExames.size && !it.exameId);
       const classes = [it.pendenteRevisao ? 'pendente' : '', duplicados.has(it.nrAtendimento) ? 'duplicado' : '', n > 1 ? 'repetido' : '', semVinculo ? 'sem-vinculo' : ''].join(' ');
       const dup = duplicados.get(it.nrAtendimento);
-      return `<tr class="${classes}" data-i="${i}" title="${dup ? esc('Já lançado em: ' + dup.join('; ')) : ''}"><td>${i + 1}${n > 1 ? `<small class="prod-rep" title="Atendimento repetido neste lote: ${n}ª etiqueta">${n}ª</small>` : ''}</td>
-        <td${falta(i, 'nrAtendimento')}><input data-campo="nrAtendimento" value="${esc(it.nrAtendimento)}" ${dis}></td>
+      const dupTexto = dup ? 'Já lançado em: ' + dup.map(d => d.txt).join('; ') : '';
+      const dupLotes = dup ? [...new Set(dup.map(d => '#' + d.loteId))] : [];
+      const dupBadge = dup ? `<span class="prod-dup-badge" title="${esc(dupTexto)}">⚠ ${esc(dupLotes.length > 2 ? `${dupLotes.slice(0, 2).join(', ')} +${dupLotes.length - 2}` : dupLotes.join(', '))}</span>` : '';
+      return `<tr class="${classes}" data-i="${i}" title="${esc(dupTexto)}"><td>${i + 1}${n > 1 ? `<small class="prod-rep" title="Atendimento repetido neste lote: ${n}ª etiqueta">${n}ª</small>` : ''}</td>
+        <td${falta(i, 'nrAtendimento')}><div class="prod-atend-cel"><input data-campo="nrAtendimento" value="${esc(it.nrAtendimento)}" ${dis}>${dupBadge}</div></td>
+        <td${falta(i, 'dataRealizacao')}><input type="date" data-campo="dataRealizacao" value="${esc(it.dataRealizacao)}" ${dis}></td>
         <td${falta(i, 'medicoId')}><select data-vinculo="medicoId" ${dis}>${opcoesVinculo(selMedicos, nomeMedico, it.medicoId)}</select></td>
         <td${falta(i, 'exameId')}><select data-vinculo="exameId" ${dis}>${opcoesVinculo(selExames, nomeExame, it.exameId)}</select></td>
         <td>1</td><td title="${it.id ? 'Prévia pelas regras do hospital' : 'Salve o lote para calcular'}">${moeda(it.id ? valores[it.id] : null)}</td>
         ${CAMPOS.filter(c => c !== 'nrAtendimento').map(c => `<td${falta(i, c)}><input data-campo="${c}" value="${esc(it[c])}" ${dis}${SENSIVEIS.has(c) ? ' class="fm-sensivel" autocomplete="off"' : ''}></td>`).join('')}
         <td>${bloqueado ? '' : `${it.pendenteRevisao ? `<button type="button" class="text-button" data-ok title="Marcar como conferida com a foto" aria-label="Marcar como conferida">${fmUi.icone('ok')}</button>` : ''}<button type="button" class="text-button prod-perigo" data-remover title="Remover etiqueta" aria-label="Remover etiqueta">${fmUi.icone('fechar')}</button>`}</td></tr>`;
-    }).join('') || fmUi.vazio(18, {titulo: 'Nenhuma etiqueta neste lote', texto: 'Leia a foto da folha ou digite o nº de atendimento no campo acima.'});
+    }).join('') || fmUi.vazio(19, {titulo: 'Nenhuma etiqueta neste lote', texto: 'Leia a foto da folha ou digite o nº de atendimento no campo acima.'});
     const pend = itens.filter(i => i.pendenteRevisao).length;
-    $('#contagem').textContent = `${itens.length} etiqueta(s) em ${vistos.size} atendimento(s)${pend ? ` · ${pend} pendente(s)` : ''}`;
+    const datas = [...new Set(itens.map(i => i.dataRealizacao).filter(Boolean))].sort();
+    const resumoDatas = datas.length > 1 ? ` · ${datas.length} datas (${fmtData(datas[0])} a ${fmtData(datas[datas.length - 1])})` : '';
+    $('#contagem').textContent = `${itens.length} etiqueta(s) em ${vistos.size} atendimento(s)${resumoDatas}${pend ? ` · ${pend} pendente(s)` : ''}`;
     if (exibirFaltas) mostrarProblemas(problemas());
   }
 
   async function verificarDuplicidades() {
     duplicados = new Map();
+    const lotesDup = new Set();
     const atend = [...new Set(itens.map(i => i.nrAtendimento).filter(Boolean))];
     if (atend.length) {
       const lista = await api('/api/producao/duplicidades', json('POST', {atendimentos: atend, loteId: lote?.id}));
       for (const d of lista) {
-        const txt = `lote #${d.loteId} de ${new Date(d.dataProducao + 'T00:00').toLocaleDateString('pt-BR')} (${d.hospital})`;
-        duplicados.set(d.nrAtendimento, [...(duplicados.get(d.nrAtendimento) || []), txt]);
+        const txt = `lote #${d.loteId} de ${fmtData(d.dataProducao)} (${d.hospital})`;
+        lotesDup.add(`lote #${d.loteId}`);
+        duplicados.set(d.nrAtendimento, [...(duplicados.get(d.nrAtendimento) || []), {loteId: d.loteId, txt}]);
       }
     }
     const aviso = $('#aviso-dup');
     aviso.hidden = !duplicados.size;
-    aviso.textContent = duplicados.size ? `⚠ Possível cobrança em dobro: ${duplicados.size} atendimento(s) já constam em outro lote (em vermelho; passe o mouse para ver).` : '';
+    const listaLotes = [...lotesDup].slice(0, 6).join(', ') + (lotesDup.size > 6 ? ` e mais ${lotesDup.size - 6}` : '');
+    aviso.textContent = duplicados.size ? `⚠ Possível cobrança em dobro: ${duplicados.size} atendimento(s) já constam em outro lote (${listaLotes}).` : '';
     renderItens();
   }
 
   function novoItem(nr, origem) {
     return {id: null, nrAtendimento: nr, dataHoraAtendimento: '', paciente: '', prontuario: '', dataNascimento: '', filiacao: '', convenio: '', convenioCodigo: '', plano: '',
-      carteirinha: '', guia: '', senha: '', nrPrescricao: '', procedimento: '', medicoSolicitante: '', origem, pendenteRevisao: true, medicoId: null, exameId: null};
+      carteirinha: '', guia: '', senha: '', nrPrescricao: '', procedimento: '', medicoSolicitante: '', origem, pendenteRevisao: true, medicoId: null, exameId: null,
+      dataRealizacao: $('#cabecalho').elements.dataProducao.value || ''};
   }
 
   async function adicionarRapido(e) {
@@ -620,8 +644,10 @@
             const r = await api('/api/producao/ocr', {method: 'POST', body: fd});
             preencherCabecalho(r.cabecalho);
             const lidos = Array.isArray(r.itens) ? r.itens : [];
+            const dataPadraoLote = $('#cabecalho').elements.dataProducao.value || '';
             for (const it of lidos) {
               it.exameId = sugerirExame(it.procedimento) || sugerirExame(r.cabecalho?.tipoAgenda);
+              if (!it.dataRealizacao && dataPadraoLote) it.dataRealizacao = dataPadraoLote;
               it._ocrOrig = Object.fromEntries(CAMPOS_DIF.map(c => [c, String(it[c] || '').trim()]));
             }
             itens.push(...lidos);
@@ -743,7 +769,7 @@
     if (semNr >= 0) { msg(`Etiqueta ${semNr + 1} está sem nº de atendimento.`, true); return null; }
     const c = Object.fromEntries(new FormData(f));
     const itensSnapshot = itens.slice();
-    const itensLimpos = itens.map(({_ocrOrig, ...resto}) => resto);
+    const itensLimpos = itens.map(({_ocrOrig, ...resto}) => ({...resto, dataRealizacao: resto.dataRealizacao || c.dataProducao || null}));
     const corpo = {cabecalho: {...c, hospitalId: +c.hospitalId, medicoIds: [...selMedicos], exameIds: [...selExames], versao: lote?.versao ?? 0}, itens: itensLimpos};
     const l = await api(lote ? `/api/producao/lotes/${lote.id}` : '/api/producao/lotes', json(lote ? 'PUT' : 'POST', corpo));
     lote = {id: l.id, versao: l.versao, status: l.status};
@@ -775,6 +801,7 @@
     itens.forEach((it, i) => {
       const p = [];
       if (!/^\d{7,10}$/.test(it.nrAtendimento || '')) p.push({campo: 'nrAtendimento', txt: it.nrAtendimento ? `atendimento "${it.nrAtendimento}" inválido` : 'sem nº de atendimento'});
+      if (!(it.dataRealizacao || '').trim()) p.push({campo: 'dataRealizacao', txt: 'sem data do exame'});
       if (!(it.paciente || '').trim()) p.push({campo: 'paciente', txt: 'sem paciente'});
       if (!it.medicoId) p.push({campo: 'medicoId', txt: 'sem médico'});
       if (selExames.size && !it.exameId) p.push({campo: 'exameId', txt: 'sem exame'});
@@ -812,10 +839,10 @@
 
   // colunas opcionais da tabela de etiquetas (lembradas neste navegador)
   function configurarColunas() {
-    // padrão: só os campos enviados ao hospital (data/período no cabeçalho, atendimento, nome, exame, qtd, valor)
-    const OPCIONAIS = [[7, 'Data/hora'], [9, 'Nascimento'], [10, 'Prontuário'], [11, 'Convênio'], [12, 'Plano'], [13, 'Carteirinha'], [14, 'Guia'], [15, 'Senha'], [16, 'Procedimento'], [17, 'Solicitante']];
-    const SENS_COLS = [13, 14, 15];
-    const chave = 'faturamed-producao-colunas-ocultas-v2';
+    // padrão: só os campos enviados ao hospital (data do exame, atendimento, médico, exame, qtd, valor, nome)
+    const OPCIONAIS = [[8, 'Data/hora'], [10, 'Nascimento'], [11, 'Prontuário'], [12, 'Convênio'], [13, 'Plano'], [14, 'Carteirinha'], [15, 'Guia'], [16, 'Senha'], [17, 'Procedimento'], [18, 'Solicitante']];
+    const SENS_COLS = [14, 15, 16];
+    const chave = 'faturamed-producao-colunas-ocultas-v3';
     const padrao = OPCIONAIS.map(([n]) => n);
     let ocultas;
     try { ocultas = new Set(JSON.parse(localStorage.getItem(chave)) ?? padrao); } catch (_) { ocultas = new Set(padrao); }
@@ -864,9 +891,46 @@
   $('#btn-voltar').addEventListener('click', proteger(async () => { if (!(await podeSair())) return; mostrar('lista'); await listar(); }));
   // qualquer edicao na folha marca alteracao nao salva
   ['input', 'change', 'submit'].forEach(ev => $('#view-lote').addEventListener(ev, e => {
-    if (e.target.closest('#colunas, [data-busca], #novo-exame')) return;
+    if (e.target.closest('#colunas, #box-data-bloco, [data-busca], #novo-exame')) return;
     marcarSujo();
   }));
+  // alterar a data padrão do cabeçalho atualiza apenas etiquetas que ainda seguiam a data padrão anterior
+  $('#cabecalho').elements.dataProducao.addEventListener('change', e => {
+    const nova = e.target.value || '';
+    for (const it of itens) {
+      if (nova) {
+        if (!it.dataRealizacao || it.dataRealizacao === dataPadraoAtual) it.dataRealizacao = nova;
+      } else if (dataPadraoAtual && it.dataRealizacao === dataPadraoAtual) {
+        it.dataRealizacao = '';
+      }
+    }
+    dataPadraoAtual = nova;
+    renderItens();
+  });
+  $('#box-data-bloco').addEventListener('toggle', e => {
+    if (!e.target.open) return;
+    $('#bloco-de').max = Math.max(1, itens.length);
+    $('#bloco-ate').max = Math.max(1, itens.length);
+    if (!$('#bloco-de').value || +$('#bloco-de').value > itens.length) $('#bloco-de').value = 1;
+    $('#bloco-ate').value = Math.max(1, itens.length);
+    if (!$('#bloco-data').value) $('#bloco-data').value = $('#cabecalho').elements.dataProducao.value || '';
+  });
+  function aplicarDataBloco(de, ate, data) {
+    if (!itens.length) { msg('Nenhuma etiqueta na tabela para alterar.', true); return; }
+    if (!data) { msg('Escolha a data do exame.', true); return; }
+    const ini = Math.max(1, Math.min(itens.length, de));
+    const fim = Math.max(1, Math.min(itens.length, ate));
+    if (ini > fim) { msg('A linha inicial deve ser menor ou igual à linha final.', true); return; }
+    for (let i = ini - 1; i < fim; i++) itens[i].dataRealizacao = data;
+    marcarSujo();
+    renderItens();
+    $('#box-data-bloco').open = false;
+    msg(ini === 1 && fim === itens.length
+      ? `Data ${fmtData(data)} aplicada a todas as ${itens.length} etiqueta(s).`
+      : `Data ${fmtData(data)} aplicada às linhas ${ini} a ${fim}.`);
+  }
+  $('#btn-bloco-aplicar').addEventListener('click', () => aplicarDataBloco(+$('#bloco-de').value, +$('#bloco-ate').value, $('#bloco-data').value));
+  $('#btn-bloco-todas').addEventListener('click', () => aplicarDataBloco(1, itens.length, $('#bloco-data').value));
   $('#view-lote').addEventListener('click', e => { if (e.target.closest('[data-remover], [data-ok], [data-revisar-todas]')) marcarSujo(); });
   $('#rapido').addEventListener('submit', proteger(adicionarRapido));
   $('#foto').addEventListener('change', proteger(lerFoto));
@@ -918,6 +982,7 @@
     const tr = e.target.closest('tr[data-i]'); if (!tr) return;
     if (e.target.dataset.vinculo) { itens[+tr.dataset.i][e.target.dataset.vinculo] = e.target.value ? +e.target.value : null; renderItens(); }
     else if (e.target.dataset.campo === 'nrAtendimento') await verificarDuplicidades();
+    else if (e.target.dataset.campo === 'dataRealizacao') renderItens();
   }));
   $('#itens').addEventListener('click', proteger(async e => {
     const tr = e.target.closest('tr[data-i]'); if (!tr) return;

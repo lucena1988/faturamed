@@ -171,4 +171,35 @@ class InterpretadorEtiquetasEspacialTest {
         assertThat(r.itens().get(2).prontuario()).isEqualTo("223344");
         assertThat(r.itens().get(2).carteirinha()).isEqualTo("9001122334455");
     }
+
+    @Test
+    void toleraVariacoesDeNomeSocialESinalizaNomeQuebradoParaRevisao() {
+        var leitura = new LeituraEspacial(1600, 1000, List.of(
+                // Etiqueta 1: "Nome Soctal:" com nome recuperado logo acima (caso Paulo Reynaldo Becari)
+                cx(717, 100, 700, 50, "Atend: 57789485 Dt.Entr: 01/10/2026 - 07:40", 0.96),
+                cx(330, 175, 410, 40, "Paulo Reynaldo Becari", 0.97),
+                cx(337, 215, 196, 42, "Nome Soctal:", 0.90),
+                cx(331, 255, 500, 42, "DT Nasc: 31/10/1964 - Pront: 820253", 0.93),
+
+                // Etiqueta 2: falha termica na letra 'i' ("An ta Maria Leme da Silva") -> marca pendenteRevisao mesmo com alta confianca
+                cx(717, 450, 700, 50, "Atend: 57924628 Dt.Entr: 06/10/2026 - 19:03", 0.97),
+                cx(330, 520, 400, 35, "An ta Maria Leme da Silva", 0.98),
+                cx(337, 555, 196, 35, "Norse Social:", 0.92),
+                cx(331, 590, 500, 35, "DT Nasc: 27/12/2002 - Pront: 5847501", 0.96)
+        ), List.of());
+
+        var r = InterpretadorEtiquetasEspacial.interpretar(leitura);
+        assertThat(r.itens()).hasSize(2);
+        assertThat(r.itens().get(0).paciente()).isEqualTo("Paulo Reynaldo Becari");
+        assertThat(r.itens().get(0).pendenteRevisao()).isFalse();
+        assertThat(r.itens().get(1).paciente()).isEqualTo("An ta Maria Leme da Silva");
+        assertThat(r.itens().get(1).pendenteRevisao()).isTrue();
+
+        assertThat(InterpretadorEtiquetasEspacial.nomeSuspeitoImpressao("An ta Maria Leme")).isTrue();
+        assertThat(InterpretadorEtiquetasEspacial.nomeSuspeitoImpressao("M aria Silva")).isTrue();
+        assertThat(InterpretadorEtiquetasEspacial.nomeSuspeitoImpressao("Ana Paula da Silva")).isFalse();
+        assertThat(InterpretadorEtiquetasEspacial.nomeSuspeitoImpressao("Kaoru Abe")).isFalse();
+        assertThat(InterpretadorEtiquetasEspacial.nomeSuspeitoImpressao("Li Wei")).isFalse();
+        assertThat(InterpretadorEtiquetasEspacial.nomeSuspeitoImpressao("Joao de Souza")).isFalse();
+    }
 }

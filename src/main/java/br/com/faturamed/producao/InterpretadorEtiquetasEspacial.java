@@ -53,7 +53,8 @@ final class InterpretadorEtiquetasEspacial {
             "\\bMD\\s*[.,]?\\s*[:;]?\\s*(.+?)(?:\\s+N[rt][.,]?\\s*[GQ]|\\s{2,}|$)", I);
     private static final Pattern FILIACAO = Pattern.compile(
             "[FAPRH][il1]{1,2}[il1]?[aeo][cçs][aeo0]{1,2}\\s*1?\\s*[:;]?\\s*(.+)", I);
-    private static final Pattern NOME_SOCIAL = Pattern.compile("N[o0][mr][ei]\\s*_?\\s*S[o0][cç][il1][aeo][l1]?", I);
+    private static final Pattern NOME_SOCIAL = Pattern.compile("N[o0][mr][sre1i]{1,2}\\s*_?\\s*S[o0a][cçt][il1t][aeo][l1]?", I);
+    private static final Set<String> PREPOSICOES_NOME = Set.of("DA", "DE", "DO", "DI", "DU", "LA", "LE", "EL", "AL", "E");
     private static final Pattern LINHA_ROTULO = Pattern.compile(
             "(?i).*(?:Atend|Alend|Arend|Aend|Dt\\.?\\s*Entr|Cod\\s*-|Conv|Plano|Cart|Guia|Gula|Senha|Nasc|Pront|Filiac|Nome\\s*_?\\s*Soc|Nr\\.?\\s*Guia|Apos\\s*:|MD\\s*\\.|SADT|DN\\s*:).*");
     private static final Pattern SO_NUMERO_ATEND = Pattern.compile("^\\d{7,10}$");
@@ -187,7 +188,8 @@ final class InterpretadorEtiquetasEspacial {
             boolean confiavel = atendValido
                     && (e.barcodeConfirmado || e.confAtend >= 0.90)
                     && !e.paciente.isBlank()
-                    && e.confPaciente >= 0.85;
+                    && e.confPaciente >= 0.85
+                    && !nomeSuspeitoImpressao(e.paciente);
             itens.add(new ProducaoService.Item(
                     null,
                     e.nrAtendimento,
@@ -426,6 +428,18 @@ final class InterpretadorEtiquetasEspacial {
                 .filter(c -> pareceNomePessoa(c.texto()))
                 .max(Comparator.comparingDouble(CaixaTexto::confianca))
                 .orElse(null);
+    }
+
+    static boolean nomeSuspeitoImpressao(String nome) {
+        if (nome == null || nome.isBlank()) return false;
+        String[] partes = nome.trim().split("\\s+");
+        if (partes.length < 2) return false;
+        // Falha vertical da impressora termica quebra o primeiro nome (ex.: "An ta Maria" ou "M aria")
+        String p0 = partes[0];
+        String p1 = partes[1];
+        if (p0.length() == 1 && !p0.endsWith(".")) return true;
+        if (p0.length() == 2 && p1.length() <= 2 && !PREPOSICOES_NOME.contains(p1.toUpperCase(Locale.ROOT))) return true;
+        return false;
     }
 
     static boolean pareceNomePessoa(String s) {
