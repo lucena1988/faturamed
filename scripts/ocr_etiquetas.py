@@ -20,10 +20,30 @@ import argparse
 import io
 import json
 import os
+import re
 import select
 import sys
 from pathlib import Path
 from typing import Any
+
+# Padroes usados na recuperacao focalizada (crop de barcode e nome acima de "Nome Social:")
+RE_ANCORA_ATEND = re.compile(
+    r"(?:^|[^a-zA-Z])[A-Za-z]{0,2}[AaMm][ltri1e]?[eo][nmr]?[dt]\s*[:;.,]?\s*(\d{7,10})(?!\d)",
+    re.IGNORECASE,
+)
+RE_NOME_SOCIAL = re.compile(
+    r"N[o0][mr][sre1i]{1,2}\s*_?\s*S[o0a][cçt][il1t][aeo][l1]?",
+    re.IGNORECASE,
+)
+RE_ROTULO_LINHA = re.compile(
+    r"(?:Atend|Alend|Arend|Aend|Aiend|Dt\.?\s*Entr|Cod\s*-|Conv|Plano|Cart|Carl|Cert|Guia|Gula|Senha|Nasc|Pront|Filiac|Nome\s*_?\s*Soc|Nr\.?\s*Guia|MD\s*\.|SADT|DN\s*:)",
+    re.IGNORECASE,
+)
+RE_CORTE_ROTULO_FIM = re.compile(
+    r"\s+(?:Cart|Carl|Cert|Car1|Cod|Conv|Plano|Guia|Gula|Senha|Atend|Dt\.?\s*Entr)\s*[:;\-].*$",
+    re.IGNORECASE,
+)
+RE_SO_ATEND = re.compile(r"^\d{7,10}$")
 
 # Evita ruido de logs do RapidOCR no stdout (o protocolo usa stdout apenas para JSON)
 os.environ.setdefault("OMP_NUM_THREADS", "2")
@@ -127,6 +147,171 @@ def ler_barcodes(img_bgr, img_escala, escala: float, zxingcpp) -> list[dict[str,
     return encontrados
 
 
+def ler_barcodes_por_ancoras(
+    img_proc,
+    caixas: list[dict[str, Any]],
+    barcodes_existentes: list[dict[str, Any]],
+    cv2,
+    zxingcpp,
+) -> list[dict[str, Any]]:
+    """Tenta ler o codigo de barras em um recorte focado a esquerda de cada ancora Atend: sem barcode."""
+    if zxingcpp is None or not caixas:
+        return barcodes_existentes
+    h_img, w_img = img_proc.shape[:2]
+    saida = list(barcodes_existentes)
+
+    for anc in caixas:
+        if not RE_ANCORA_ATEND.search(anc["texto"]):
+            continue
+        # Verifica se ja existe barcode associado a esta ancora
+        anc_cy = anc["y"] + anc["h"] / 2.0
+        ja_tem = any(
+            b["x"] < anc["x"] + 40
+            and abs((b["y"] + b["h"] / 2.0) - anc_cy) <= max(90, anc["h"] * 3.0)
+            and anc["x"] - (b["x"] + b["w"]) <= max(180, anc["w"])
+            for b in saida
+        )
+        if ja_tem:
+            continue
+
+        x1 = min(w_img, anc["x"] + 20)
+        x0 = max(0, anc["x"] - int(round(anc["w"] * 1.15)))
+        y0 = max(0, anc["y"] - int(round(anc["h"] * 0.5)))
+        y1 = min(h_img, anc["y"] + int(round(anc["h"] * 2.8)))
+        if x1 - x0 < 40 or y1 - y0 < 20:
+            continue
+        crop = img_proc[y0:y1, x0:x1]
+        if crop.size == 0:
+            continue
+        gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
+        up = cv2.resize(gray, None, fx=2.0, fy=2.0, interpolation=cv2.INTER_CUBIC)
+        blur = cv2.GaussianBlur(up, (0, 0), 2.0)
+        sharp = cv2.addWeighted(up, 1.8, blur, -0.8, 0)
+
+        achado = None
+        for variante, div in ((gray, 1.0), (up, 2.0), (sharp, 2.0)):
+            for b in zxingcpp.read_barcodes(variante):
+                texto = (b.text or "").strip()
+                if not RE_SO_ATEND.match(texto):
+                    continue
+                pos = b.position
+                xs = [pos.top_left.x, pos.top_right.x, pos.bottom_right.x, pos.bottom_left.x]
+                ys = [pos.top_left.y, pos.top_right.y, pos.bottom_right.y, pos.bottom_left.y]
+                bx0 = x0 + int(round(min(xs) / div))
+                by0 = y0 + int(round(min(ys) / div))
+                bx1 = x0 + int(round(max(xs) / div))
+                by1 = y0 + int(round(max(ys) / div))
+                achado = {
+                    "x": bx0,
+                    "y": by0,
+                    "w": max(1, bx1 - bx0),
+                    "h": max(1, by1 - by0),
+                    "texto": texto,
+                    "formato": b.format.name,
+                }
+                break
+            if achado is not None:
+                break
+        if achado is not None:
+            saida.append(achado)
+    return saida
+
+
+def _parece_nome_recuperado(texto: str) -> bool:
+    t = (texto or "").strip()
+    if len(t) < 5 or len(t) > 80:
+        return False
+    if ":" in t or any(ch.isdigit() for ch in t):
+        return False
+    palavras = t.split()
+    if len(palavras) < 2 or len(palavras) > 9:
+        return False
+    letras = sum(1 for ch in t if ch.isalpha())
+    sem_espacos = len(t.replace(" ", ""))
+    return letras >= 5 and sem_espacos > 0 and letras >= sem_espacos * 0.85
+
+
+def recuperar_nomes_acima_nome_social(
+    img_proc,
+    caixas: list[dict[str, Any]],
+    motor,
+    cv2,
+) -> list[dict[str, Any]]:
+    """
+    Em etiquetas hospitalares, o nome do paciente em negrito fica colado logo abaixo
+    do codigo de barras e imediatamente acima de 'Nome Social:'. Quando o detector global
+    pula essa linha por proximidade com as barras, faz um reconhecimento direto 2x na faixa exata.
+    """
+    if not caixas:
+        return caixas
+    h_img, w_img = img_proc.shape[:2]
+    adicionadas: list[dict[str, Any]] = []
+
+    for ns in caixas:
+        if not RE_NOME_SOCIAL.search(ns["texto"]):
+            continue
+        # Verifica se ja existe uma caixa candidata a nome logo acima de Nome Social:
+        faixa_topo = ns["y"] - max(32, int(round(ns["h"] * 1.45)))
+        ja_tem_nome = any(
+            c is not ns
+            and c["y"] < ns["y"] + 4
+            and (c["y"] + c["h"]) >= faixa_topo
+            and abs(c["x"] - ns["x"]) <= max(80, ns["w"])
+            and not RE_ROTULO_LINHA.search(c["texto"])
+            and _parece_nome_recuperado(c["texto"])
+            for c in caixas
+        )
+        if ja_tem_nome:
+            continue
+
+        y0 = max(0, ns["y"] - int(round(ns["h"] * 0.85)))
+        y1 = min(h_img, ns["y"] + int(round(ns["h"] * 0.18)))
+        x0 = max(0, ns["x"] - 8)
+        x1 = min(w_img, ns["x"] + max(int(round(ns["w"] * 3.0)), int(round(w_img * 0.25))))
+        # Evita invadir a linha Cart:/Cod: a direita quando a etiqueta esta ligeiramente inclinada
+        for c in caixas:
+            if c is ns:
+                continue
+            if c["x"] > ns["x"] + int(round(ns["w"] * 0.9)) and c["y"] < y1 - 4 and (c["y"] + c["h"]) > y0 + 6:
+                if RE_ROTULO_LINHA.search(c["texto"]):
+                    x1 = min(x1, c["x"] + 24)
+        if x1 - x0 < 60 or y1 - y0 < 14:
+            continue
+
+        crop = img_proc[y0:y1, x0:x1]
+        if crop.size == 0:
+            continue
+        up = cv2.resize(crop, None, fx=2.0, fy=2.0, interpolation=cv2.INTER_CUBIC)
+        try:
+            res = motor(up, use_det=False, use_cls=False, use_rec=True)
+        except Exception:
+            continue
+        txts = getattr(res, "txts", None) or []
+        scores = getattr(res, "scores", None) or []
+        if not txts:
+            continue
+        texto_bruto = (txts[0] or "").strip()
+        score = float(scores[0]) if scores else 0.0
+        texto_limpo = RE_CORTE_ROTULO_FIM.sub("", texto_bruto).strip(" .,:;-_")
+        if score < 0.70 or not _parece_nome_recuperado(texto_limpo):
+            continue
+        y_meio = int(round((y0 + y1) / 2.0))
+        adicionadas.append(
+            {
+                "x": int(x0),
+                "y": int(y0),
+                "w": max(1, int(x1 - x0)),
+                "h": max(1, int(y1 - y0)),
+                "yEsq": y_meio,
+                "yDir": y_meio,
+                "texto": texto_limpo,
+                "confianca": round(score, 4),
+            }
+        )
+
+    return caixas + adicionadas
+
+
 def processar_arquivo(caminho_str: str, ctx) -> dict[str, Any]:
     motor, cv2, np, Image, ImageOps, zxingcpp = ctx
     caminho = Path(caminho_str)
@@ -136,7 +321,7 @@ def processar_arquivo(caminho_str: str, ctx) -> dict[str, Any]:
     img_proc, escala = preparar_escala(img_orig, cv2)
     h, w = img_proc.shape[:2]
 
-    res = motor(img_proc)
+    res = motor(img_proc, use_det=True, use_cls=True, use_rec=True)
     caixas: list[dict[str, Any]] = []
     if res is not None and getattr(res, "boxes", None) is not None and getattr(res, "txts", None) is not None:
         scores = getattr(res, "scores", None) or [1.0] * len(res.txts)
@@ -164,7 +349,9 @@ def processar_arquivo(caminho_str: str, ctx) -> dict[str, Any]:
                 }
             )
 
+    caixas = recuperar_nomes_acima_nome_social(img_proc, caixas, motor, cv2)
     barcodes = ler_barcodes(img_orig, img_proc, escala, zxingcpp)
+    barcodes = ler_barcodes_por_ancoras(img_proc, caixas, barcodes, cv2, zxingcpp)
     return {
         "ok": True,
         "largura": int(w),

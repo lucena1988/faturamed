@@ -461,8 +461,11 @@
       const semVinculo = !it.medicoId || (selExames.size && !it.exameId);
       const classes = [it.pendenteRevisao ? 'pendente' : '', duplicados.has(it.nrAtendimento) ? 'duplicado' : '', n > 1 ? 'repetido' : '', semVinculo ? 'sem-vinculo' : ''].join(' ');
       const dup = duplicados.get(it.nrAtendimento);
-      return `<tr class="${classes}" data-i="${i}" title="${dup ? esc('Já lançado em: ' + dup.join('; ')) : ''}"><td>${i + 1}${n > 1 ? `<small class="prod-rep" title="Atendimento repetido neste lote: ${n}ª etiqueta">${n}ª</small>` : ''}</td>
-        <td${falta(i, 'nrAtendimento')}><input data-campo="nrAtendimento" value="${esc(it.nrAtendimento)}" ${dis}></td>
+      const dupTexto = dup ? 'Já lançado em: ' + dup.map(d => d.txt).join('; ') : '';
+      const dupLotes = dup ? [...new Set(dup.map(d => '#' + d.loteId))] : [];
+      const dupBadge = dup ? `<span class="prod-dup-badge" title="${esc(dupTexto)}">⚠ ${esc(dupLotes.length > 2 ? `${dupLotes.slice(0, 2).join(', ')} +${dupLotes.length - 2}` : dupLotes.join(', '))}</span>` : '';
+      return `<tr class="${classes}" data-i="${i}" title="${esc(dupTexto)}"><td>${i + 1}${n > 1 ? `<small class="prod-rep" title="Atendimento repetido neste lote: ${n}ª etiqueta">${n}ª</small>` : ''}</td>
+        <td${falta(i, 'nrAtendimento')}><div class="prod-atend-cel"><input data-campo="nrAtendimento" value="${esc(it.nrAtendimento)}" ${dis}>${dupBadge}</div></td>
         <td${falta(i, 'dataRealizacao')}><input type="date" data-campo="dataRealizacao" value="${esc(it.dataRealizacao)}" ${dis}></td>
         <td${falta(i, 'medicoId')}><select data-vinculo="medicoId" ${dis}>${opcoesVinculo(selMedicos, nomeMedico, it.medicoId)}</select></td>
         <td${falta(i, 'exameId')}><select data-vinculo="exameId" ${dis}>${opcoesVinculo(selExames, nomeExame, it.exameId)}</select></td>
@@ -479,17 +482,20 @@
 
   async function verificarDuplicidades() {
     duplicados = new Map();
+    const lotesDup = new Set();
     const atend = [...new Set(itens.map(i => i.nrAtendimento).filter(Boolean))];
     if (atend.length) {
       const lista = await api('/api/producao/duplicidades', json('POST', {atendimentos: atend, loteId: lote?.id}));
       for (const d of lista) {
-        const txt = `lote #${d.loteId} de ${new Date(d.dataProducao + 'T00:00').toLocaleDateString('pt-BR')} (${d.hospital})`;
-        duplicados.set(d.nrAtendimento, [...(duplicados.get(d.nrAtendimento) || []), txt]);
+        const txt = `lote #${d.loteId} de ${fmtData(d.dataProducao)} (${d.hospital})`;
+        lotesDup.add(`lote #${d.loteId}`);
+        duplicados.set(d.nrAtendimento, [...(duplicados.get(d.nrAtendimento) || []), {loteId: d.loteId, txt}]);
       }
     }
     const aviso = $('#aviso-dup');
     aviso.hidden = !duplicados.size;
-    aviso.textContent = duplicados.size ? `⚠ Possível cobrança em dobro: ${duplicados.size} atendimento(s) já constam em outro lote (em vermelho; passe o mouse para ver).` : '';
+    const listaLotes = [...lotesDup].slice(0, 6).join(', ') + (lotesDup.size > 6 ? ` e mais ${lotesDup.size - 6}` : '');
+    aviso.textContent = duplicados.size ? `⚠ Possível cobrança em dobro: ${duplicados.size} atendimento(s) já constam em outro lote (${listaLotes}).` : '';
     renderItens();
   }
 
