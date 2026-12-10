@@ -57,8 +57,11 @@
   }
   async function statusTuss() {
     const catalogos = await FaturamedAuth.request('/api/catalogos').catch(() => []);
-    const atual = catalogos.find(c => c.tabela === 'TUSS');
-    $('tuss-status').textContent = atual ? `${atual.versao} · ${Number(atual.procedimentos).toLocaleString('pt-BR')} procedimentos` : 'não importada';
+    const resumo = (tabela, rotulo) => {
+      const c = catalogos.find(x => x.tabela === tabela);
+      return `${rotulo}: ${c ? `${c.versao} · ${Number(c.procedimentos).toLocaleString('pt-BR')} procedimentos` : 'não importada'}`;
+    };
+    $('tuss-status').textContent = `${resumo('TUSS', 'TUSS')} | ${resumo('AMB_92', 'AMB')}`;
   }
 
   function limpar() {
@@ -139,11 +142,11 @@
   form.elements.codigoProcedimento.addEventListener('input', buscarTuss);
   $('tuss-form').addEventListener('submit', async event => {
     event.preventDefault();
-    const dados = new FormData($('tuss-form')); dados.append('tabela', 'TUSS');
+    const dados = new FormData($('tuss-form'));
     $('tuss-enviar').disabled = true; $('tuss-message').textContent = 'Importando... tabelas grandes levam alguns segundos.';
     try {
       const r = await FaturamedAuth.request('/api/catalogos/planilha', { method: 'POST', body: dados });
-      $('tuss-message').textContent = `TUSS ${r.versao} importada: ${Number(r.procedimentos).toLocaleString('pt-BR')} procedimentos.`;
+      $('tuss-message').textContent = `${r.tabela === 'AMB_92' ? 'AMB' : 'TUSS'} ${r.versao} importada: ${Number(r.procedimentos).toLocaleString('pt-BR')} procedimentos.`;
       $('tuss-form').reset(); statusTuss();
     } catch (e) { $('tuss-message').textContent = e.message; }
     finally { $('tuss-enviar').disabled = false; }

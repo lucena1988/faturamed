@@ -11,14 +11,14 @@
 <section><h2>Produção médica</h2>
 <form id="production-form" class="stack-form">
 <div class="form-row"><label>Médico<select name="medicoId" id="medico"></select></label>
-<label>Tipo de procedimento<select name="tipoProcedimento"><option value="">Automático (por linha)</option><option value="VISITA">Visita</option><option value="EXAME">Exame</option><option value="CONSULTA">Consulta</option><option value="OUTRO">Outro</option></select></label></div>
+<label>Tipo de procedimento<input type="text" value="Automático (tabela TUSS/AMB)" readonly title="Identificado em cada linha pelo código do procedimento na tabela TUSS/AMB cadastrada no sistema"></label></div>
 <label>Planilha da produção<input name="arquivo" type="file" accept=".xlsx,.xlsb" required></label>
 <details class="help"><summary>Como funciona</summary><p>Sem escolher médico, a planilha é tratada como produção de vários médicos: o médico vem da coluna Medico ou, quando vazia, do registro único do hospital para atendimento e data. Escolhendo um médico, ele vale para todas as linhas.</p><p>Não é preciso informar competência: uma planilha com meses diferentes se divide sozinha.</p><p>Tipo automático classifica cada linha pelo código e pelo nome do exame (colunas como Codigo Procedimento e Procedimento). Escolher um tipo vale para todas as linhas da planilha.</p></details>
 <button type="submit">Importar produção</button></form></section>
 <section><h2>Planilha do hospital</h2>
 <form id="hospital-form" class="stack-form">
 <div class="form-row"><label>Finalidade<select name="modoHospital"><option value="NOVO">Novos registros / reapresentação</option><option value="ATUALIZAR">Atualizar faturamento existente</option></select></label>
-<label>Tipo de procedimento<select name="tipoProcedimento"><option value="">Automático (por linha)</option><option value="VISITA">Visita</option><option value="EXAME">Exame</option><option value="CONSULTA">Consulta</option><option value="OUTRO">Outro</option></select></label></div>
+<label>Tipo de procedimento<input type="text" value="Automático (tabela TUSS/AMB)" readonly title="Identificado em cada linha pelo código do procedimento na tabela TUSS/AMB cadastrada no sistema"></label></div>
 <label>Competência do faturamento <small>(MM/AAAA ou AAAA/MM)</small><input name="competencia" type="text" placeholder="ex: 07/2026" pattern="(\d{4}(/|-)(0?[1-9]|1[0-2])|(0?[1-9]|1[0-2])(/|-)\d{4})" title="Use MM/AAAA ou AAAA/MM, por exemplo 07/2026" required></label>
 <label>Planilha do hospital<input name="arquivo" type="file" accept=".xlsx,.xlsb" required></label>
 <details class="help"><summary>Como funciona</summary><p>A competência aqui é a do faturamento (NF) e não altera a competência das visitas, que segue a liberação do laudo ou a data do atendimento. Todo registro do hospital que casa com uma visita da produção a deixa como paga.</p></details>
