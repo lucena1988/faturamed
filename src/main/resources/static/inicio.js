@@ -79,7 +79,7 @@
     const dias = r.lotesPorDia || [];
     if (!dias.length) { $('#inicio-area').innerHTML = '<p class="ini-vazio">Sem dados de produção.</p>'; return; }
     const v = dias.map(d => Number(d.total) || 0), max = Math.max(1, ...v), total = v.reduce((a, b) => a + b, 0), media = total / v.length;
-    const passo = Math.ceil(dias.length / 16), unidade = unidadeProducao === 'd' ? 'dia' : unidadeProducao === 'h' ? 'hora' : 'minuto';
+    const passo = Math.ceil(dias.length / 16), unidade = unidadeProducao === 'M' ? 'mês' : unidadeProducao === 'd' ? 'dia' : unidadeProducao === 'h' ? 'hora' : 'minuto';
     const emUm = unidadeProducao === 'h' ? 'em uma hora' : `em um ${unidade}`, pico = Math.max(0, ...v);
     const somas = Object.fromEntries(SITUACOES.map(([k]) => [k, dias.reduce((a, d) => a + (Number(d[k]) || 0), 0)]));
     const dica = (d, i) => `${d.dia}: ${num(v[i])} lote(s)` + SITUACOES.map(([k, nome]) => Number(d[k]) ? ` · ${nome} ${num(d[k])}` : '').join('');
@@ -94,6 +94,8 @@
   const UNIDADES = [['m', 'minutos', 'minuto', 120], ['h', 'horas', 'hora', 72], ['d', 'dias', 'dia', 90]];
   let unidadeProducao = 'd';
   function rotuloPeriodo(valor) {
+    const iv = /^(\d{4}-\d{2}-\d{2})_(\d{4}-\d{2}-\d{2})$/.exec(valor || '');
+    if (iv) return `de ${iv[1].split('-').reverse().join('/')} a ${iv[2].split('-').reverse().join('/')}`;
     const m = /^(\d+)([mhd])$/.exec(valor || ''); if (!m) return '';
     const n = Number(m[1]), [, plural, singular] = UNIDADES.find(u => u[0] === m[2]), fem = m[2] === 'h';
     return n === 1 ? `${fem ? 'última' : 'último'} ${singular}` : `${fem ? 'últimas' : 'últimos'} ${n} ${plural}`;
@@ -101,14 +103,16 @@
   // "no último minuto", "na última hora", "nos últimos 15 dias", "nas últimas 3 horas"
   function noPeriodo(valor) {
     const r = rotuloPeriodo(valor);
+    if (r.startsWith('de ')) return `entre ${r.slice(3).replace(' a ', ' e ')}`;
     return `${r.startsWith('últimas') ? 'nas' : r.startsWith('últimos') ? 'nos' : r.startsWith('última') ? 'na' : 'no'} ${r}`;
   }
   function montarPeriodos() {
     document.querySelectorAll('.ini-periodo-ctl').forEach(ctl => {
       const m = /^(\d+)([mhd])$/.exec(ctl.dataset.padrao || ''), nome = esc(ctl.dataset.nome);
       ctl.innerHTML = `<input type="number" min="1" max="${m ? UNIDADES.find(u => u[0] === m[2])[3] : 90}" step="1" inputmode="numeric" value="${m ? m[1] : 15}" aria-label="Quantidade · ${nome}" title="Digite a quantidade"${m ? '' : ' hidden'}>
-        <select aria-label="Unidade · ${nome}">${ctl.dataset.extra ? `<option value="">${esc(ctl.dataset.extra)}</option>` : ''}${UNIDADES.map(([u, plural]) => `<option value="${u}"${m && m[2] === u ? ' selected' : ''}>${plural}</option>`).join('')}</select>`;
+        <select aria-label="Unidade · ${nome}">${ctl.dataset.extra ? `<option value="">${esc(ctl.dataset.extra)}</option>` : ''}${UNIDADES.map(([u, plural]) => `<option value="${u}"${m && m[2] === u ? ' selected' : ''}>${plural}</option>`).join('')}${ctl.dataset.intervalo ? '<option value="r">De … até …</option>' : ''}</select>`;
       const input = ctl.querySelector('input'), sel = ctl.querySelector('select');
+      if (ctl.dataset.intervalo) montarIntervalo(ctl, sel, input);
       let espera;
       const avisar = () => { clearTimeout(espera); espera = setTimeout(() => ctl.dispatchEvent(new CustomEvent('periodo', {bubbles: true})), 400); };
       const limitar = () => {
@@ -118,6 +122,7 @@
         if (n > u[3]) input.value = u[3];
       };
       sel.addEventListener('change', () => {
+        if (sel.value === 'r') { input.hidden = true; return; }
         input.hidden = !sel.value;
         if (sel.value && !parseInt(input.value, 10)) input.value = sel.value === 'd' ? 15 : sel.value === 'h' ? 1 : 30;
         limitar(); avisar();
@@ -127,9 +132,58 @@
       input.addEventListener('blur', () => { if (!(parseInt(input.value, 10) >= 1)) { input.value = 1; avisar(); } });
     });
   }
+  // --- intervalo "de ... ate ..." no estilo de site de passagem: botao com as datas e painel com atalhos ---
+  const isoDia = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const brDia = iso => iso ? iso.split('-').reverse().join('/') : '';
+  function atalhosIntervalo() {
+    const hoje = new Date(), a = hoje.getFullYear(), m = hoje.getMonth();
+    const menos = n => { const d = new Date(hoje); d.setDate(d.getDate() - n); return d; };
+    return [
+      ['Últimos 7 dias', menos(6), hoje], ['Últimos 30 dias', menos(29), hoje],
+      ['Este mês', new Date(a, m, 1), hoje], ['Mês passado', new Date(a, m - 1, 1), new Date(a, m, 0)],
+      ['Últimos 3 meses', new Date(a, m - 2, 1), hoje], ['Últimos 6 meses', new Date(a, m - 5, 1), hoje],
+      ['Este ano', new Date(a, 0, 1), hoje], ['Ano passado', new Date(a - 1, 0, 1), new Date(a - 1, 11, 31)],
+    ].map(([n, de, ate]) => [n, isoDia(de), isoDia(ate)]);
+  }
+  function montarIntervalo(ctl, sel, input) {
+    const hoje = new Date(), ini = new Date(hoje); ini.setDate(ini.getDate() - 29);
+    ctl.dataset.de = isoDia(ini); ctl.dataset.ate = isoDia(hoje);
+    const botao = document.createElement('button');
+    botao.type = 'button'; botao.className = 'ini-intervalo-botao'; botao.hidden = true;
+    const painel = document.createElement('div');
+    painel.className = 'ini-intervalo-painel'; painel.hidden = true; painel.setAttribute('role', 'dialog'); painel.setAttribute('aria-label', 'Escolher intervalo de datas');
+    painel.innerHTML = `<div class="ini-intervalo-datas">
+        <label><span>De</span><input type="date" data-campo="de"></label><span class="ini-intervalo-seta" aria-hidden="true">→</span>
+        <label><span>Até</span><input type="date" data-campo="ate"></label></div>
+      <div class="ini-intervalo-atalhos">${atalhosIntervalo().map(([n, de, ate]) => `<button type="button" data-de="${de}" data-ate="${ate}">${n}</button>`).join('')}</div>
+      <div class="ini-intervalo-acoes"><small></small><button type="button" class="ini-intervalo-aplicar">Aplicar</button></div>`;
+    ctl.after(botao); botao.after(painel);
+    const [cDe, cAte] = painel.querySelectorAll('input[type=date]'), aviso = painel.querySelector('small');
+    const rotular = () => { botao.innerHTML = `<span>${esc(brDia(ctl.dataset.de))}</span><i aria-hidden="true">→</i><span>${esc(brDia(ctl.dataset.ate))}</span>`; };
+    const conferir = () => {
+      const ok = cDe.value && cAte.value && cDe.value <= cAte.value;
+      painel.querySelector('.ini-intervalo-aplicar').disabled = !ok;
+      if (!ok) { aviso.textContent = cDe.value && cAte.value ? 'A data inicial é depois da final.' : 'Escolha as duas datas.'; return; }
+      const n = Math.round((new Date(cAte.value) - new Date(cDe.value)) / 864e5) + 1;
+      aviso.textContent = `${n} dia${n > 1 ? 's' : ''}${n > 92 ? ' · agrupado por mês' : ''}`;
+    };
+    const abrir = () => { cDe.value = ctl.dataset.de; cAte.value = ctl.dataset.ate; conferir(); painel.hidden = false; cDe.focus(); };
+    const fechar = () => { painel.hidden = true; };
+    const aplicar = (de, ate) => { ctl.dataset.de = de; ctl.dataset.ate = ate; rotular(); fechar(); ctl.dispatchEvent(new CustomEvent('periodo', {bubbles: true})); };
+    rotular();
+    sel.addEventListener('change', () => { botao.hidden = sel.value !== 'r'; if (sel.value === 'r') abrir(); else fechar(); });
+    botao.addEventListener('click', () => painel.hidden ? abrir() : fechar());
+    cDe.addEventListener('input', () => { if (cAte.value && cDe.value > cAte.value) cAte.value = cDe.value; conferir(); });
+    cAte.addEventListener('input', conferir);
+    painel.querySelector('.ini-intervalo-atalhos').addEventListener('click', e => { const b = e.target.closest('button'); if (b) aplicar(b.dataset.de, b.dataset.ate); });
+    painel.querySelector('.ini-intervalo-aplicar').addEventListener('click', () => aplicar(cDe.value, cAte.value));
+    painel.addEventListener('keydown', e => { if (e.key === 'Escape') { fechar(); botao.focus(); } if (e.key === 'Enter' && e.target.type === 'date' && cDe.value && cAte.value && cDe.value <= cAte.value) aplicar(cDe.value, cAte.value); });
+    document.addEventListener('click', e => { if (!painel.hidden && !painel.contains(e.target) && !botao.contains(e.target) && !ctl.contains(e.target)) fechar(); });
+  }
   function valorPeriodo(nome) {
     const ctl = $(`.ini-periodo-ctl[data-periodo="${nome}"]`), sel = ctl.querySelector('select');
     if (!sel.value) return '';
+    if (sel.value === 'r') { const v = `${ctl.dataset.de}_${ctl.dataset.ate}`; return /^\d{4}-\d{2}-\d{2}_\d{4}-\d{2}-\d{2}$/.test(v) ? v : ''; }
     return `${Math.max(1, parseInt(ctl.querySelector('input').value, 10) || 1)}${sel.value}`;
   }
 
@@ -171,10 +225,10 @@
     const card = $(`[data-card="${CARD_DO_PERIODO[alvo]}"]`);
     if (alvo === 'lotes') { esteira(r, p.lotes); contar(card); return; }
     if (alvo === 'chamados') { servicedesk(r, p.chamados); contar(card); return; }
-    unidadeProducao = p.producao.slice(-1);
+    unidadeProducao = r.agrupamentoProducao === 'mes' ? 'M' : p.producao.includes('_') ? 'd' : p.producao.slice(-1);
     const rot = rotuloPeriodo(p.producao);
     $('#inicio-area-titulo').textContent = `Produção · ${rot.charAt(0).toUpperCase() + rot.slice(1)}`;
-    $('#inicio-area-titulo').nextElementSibling.textContent = unidadeProducao === 'd' ? 'Lotes por data de produção' : 'Lotes pelo momento do registro';
+    $('#inicio-area-titulo').nextElementSibling.textContent = unidadeProducao === 'M' ? 'Lotes por mês de produção' : unidadeProducao === 'd' ? 'Lotes por data de produção' : 'Lotes pelo momento do registro';
     area(r);
   }
   // --- Fechamento Faturado: procedimentos do hospital por periodo, com filtro de hospital e exame ---
@@ -237,7 +291,7 @@
     const qs = new URLSearchParams({periodo}); if (hospital) qs.set('hospitalId', hospital); if (exame) qs.set('exame', exame);
     const r = await FaturamedAuth.request(`/api/inicio/fechamento-faturado?${qs}`);
     if (g !== geracaoFF) return;
-    const un = tudo ? 'M' : periodo.slice(-1), rot = tudo ? 'todo o período' : rotuloPeriodo(periodo), unidade = tudo ? 'mês' : un === 'd' ? 'dia' : un === 'h' ? 'hora' : 'minuto';
+    const iv = periodo.includes('_'), un = tudo || r.agrupamento === 'mes' ? 'M' : iv ? 'd' : periodo.slice(-1), rot = tudo ? 'todo o período' : rotuloPeriodo(periodo), unidade = un === 'M' ? 'mês' : un === 'd' ? 'dia' : un === 'h' ? 'hora' : 'minuto';
     $('#inicio-ff-titulo').textContent = `Fechamento Faturado · ${rot.charAt(0).toUpperCase() + rot.slice(1)}`;
     const filtros = [hospital && $('#inicio-ff-hospital').selectedOptions[0].textContent, exame && $('#inicio-ff-exame').selectedOptions[0].textContent].filter(Boolean);
     $('#inicio-ff-sub').textContent = `${un === 'd' ? 'Procedimentos do hospital por data' : un === 'M' ? 'Procedimentos do hospital por mês' : 'Procedimentos pelo momento da importação'}${filtros.length ? ` · ${filtros.join(' · ')}` : ''}`;
@@ -245,7 +299,9 @@
     const v = dias.map(d => Number(d.total) || 0), total = v.reduce((a, b) => a + b, 0);
     const dataBr = d => d ? String(d).slice(0, 10).split('-').reverse().join('/') : '';
     carregarComposicao().catch(() => {});
-    if (!total) { alvo.innerHTML = `<p class="ini-vazio">Nenhum procedimento ${tudo ? 'importado' : noPeriodo(periodo)}${filtros.length ? ' com estes filtros' : ''}.${r.ultimaData && !tudo ? ` O último é de <b>${dataBr(r.ultimaData)}</b>; aumente o período ou escolha <b>Todo o período</b>.` : ''}</p>`; return; }
+    if (!total) { alvo.innerHTML = `<p class="ini-vazio">Nenhum procedimento ${tudo ? 'importado' : esc(noPeriodo(periodo))}${filtros.length ? ' com estes filtros' : ''}.${tudo ? '' : iv || un === 'd'
+      ? (r.ultimaData ? ` O último procedimento é de <b>${esc(dataBr(r.ultimaData))}</b>; aumente o período ou escolha <b>Todo o período</b>.` : '')
+      : (r.ultimaImportacao ? ` Em horas e minutos vale o momento da importação; a última foi em <b>${esc(r.ultimaImportacao)}</b>. Use dias ou <b>Todo o período</b>.` : '')}</p>`; return; }
     const max = Math.max(1, ...v), media = total / v.length, passo = Math.max(1, Math.ceil(dias.length / 7)), pico = Math.max(...v);
     const somas = Object.fromEntries(SIT_FF.map(([k]) => [k, dias.reduce((a, d) => a + (Number(d[k]) || 0), 0)]));
     const pct = Math.round(somas.conciliado / total * 100);
@@ -301,7 +357,7 @@
   // ordem dos cards escolhida pelo usuário (arrastar e soltar), guardada neste navegador
   const GRUPOS = [['.ini-graficos', 'data-card'], ['#inicio-modulos', 'data-modulo']];
   let usuarioOrdem = 'anonimo';
-  const chaveOrdem = sel => `fm-inicio-ordem:${usuarioOrdem}:${sel}`;
+  const chaveOrdem = sel => `fm-inicio-ordem-v2:${usuarioOrdem}:${sel}`;
   function lerOrdem(sel) { try { return JSON.parse(localStorage.getItem(chaveOrdem(sel)) || 'null'); } catch (_) { return null; } }
   function gravarOrdem(sel, ordem) { try { ordem ? localStorage.setItem(chaveOrdem(sel), JSON.stringify(ordem)) : localStorage.removeItem(chaveOrdem(sel)); } catch (_) {} }
   function atualizarRestaurar() { $('#inicio-restaurar').hidden = !GRUPOS.some(([sel]) => lerOrdem(sel)); }

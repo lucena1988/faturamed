@@ -73,10 +73,12 @@ public class InicioController {
         // dados dos graficos da tela de inicio
         r.put("visitasPagas", pagas);
         r.put("visitasPendentes", atencao - divergentes);
-        r.put("lotesPorStatus", agruparNoPeriodo("producao_lote", Periodo.ler(lotes, null)));
-        r.put("chamadosPorStatus", agruparNoPeriodo("chamado_suporte", Periodo.ler(chamados, null)));
-        r.put("chamadosSla", slaChamados(Periodo.ler(chamados, null)));
-        r.put("lotesPorDia", serieProducao(periodoProducao));
+        r.put("lotesPorStatus", agruparNoPeriodo("producao_lote", lotes));
+        r.put("chamadosPorStatus", agruparNoPeriodo("chamado_suporte", chamados));
+        r.put("chamadosSla", slaChamados(chamados));
+        var ivProducao = intervalo(producao);
+        if (ivProducao != null) { r.put("agrupamentoProducao", porMes(ivProducao) ? "mes" : "dia"); r.put("lotesPorDia", serieProducao(ivProducao)); }
+        else r.put("lotesPorDia", serieProducao(periodoProducao));
         return r;
     }
 
@@ -99,6 +101,8 @@ public class InicioController {
      * periodo "tudo" agrupa por mes desde o primeiro procedimento. Em dias usa a data do procedimento;
      * em horas e minutos, o momento da importacao do arquivo.
      */
+    private static final Pattern INTERVALO = Pattern.compile("(\\d{4}-\\d{2}-\\d{2})_(\\d{4}-\\d{2}-\\d{2})");
+
     @GetMapping("/api/inicio/fechamento-faturado")
     public Map<String, Object> fechamentoFaturado(@RequestParam(required = false) String periodo,
             @RequestParam(required = false) Long hospitalId, @RequestParam(required = false) String exame) {
@@ -116,10 +120,11 @@ public class InicioController {
         String validos = "from visita_base_hospitalar v join arquivo_base_hospitalar a on a.id = v.arquivo_atual_id"
                 + " where a.tipo = 'HOSPITAL' " + filtro;
         // Datas do primeiro e do ultimo procedimento com estes filtros (ajuda quando o periodo nao tem dados).
-        var limites = jdbc.queryForMap("select min(v.data_visita) as primeira, max(v.data_visita) as ultima " + validos, args.toArray());
+        var limites = jdbc.queryForMap("select min(v.data_visita) as primeira, max(v.data_visita) as ultima, to_char(max(a.criado_em), 'DD/MM/YYYY HH24:MI') as ultima_importacao " + validos, args.toArray());
         var r = new LinkedHashMap<String, Object>();
         r.put("primeiraData", limites.get("primeira"));
         r.put("ultimaData", limites.get("ultima"));
+        r.put("ultimaImportacao", limites.get("ultima_importacao"));
         String colunas = """
                 count(base.momento) as total,
                   count(*) filter (where situacao = 'conciliado') as conciliado,
@@ -138,6 +143,30 @@ public class InicioController {
             jdbc.query("select v.tipo_procedimento, count(*) " + validos + " group by 1 order by 2 desc", rs -> { tipos.put(rs.getString(1), rs.getLong(2)); }, args.toArray());
             r.put("porTipo", tipos);
             r.put("composicao", composicao(validos, args));
+            return r;
+        }
+        // Intervalo livre "AAAA-MM-DD_AAAA-MM-DD" (de ... ate ...): dia a dia ate 92 dias, por mes acima disso.
+        var iv = intervalo(periodo);
+        if (iv != null) {
+            var de = iv[0]; var ate = iv[1];
+            boolean porMes = porMes(iv);
+            r.put("agrupamento", porMes ? "mes" : "dia");
+            String noIntervalo = validos + " and v.data_visita between ?::date and ?::date";
+            List<Object> argsIntervalo = new java.util.ArrayList<>(args); argsIntervalo.add(de); argsIntervalo.add(ate);
+            List<Object> argsSerieI = new java.util.ArrayList<>(argsIntervalo); argsSerieI.add(de); argsSerieI.add(ate);
+            r.put("serie", jdbc.queryForList("""
+                    with base as (select %s as momento, %s as situacao %s)
+                    select to_char(d, '%s') as dia, %s
+                    from generate_series(%s, %s, interval '1 %s') d
+                    left join base on base.momento = d::date group by d order by d""".formatted(
+                    porMes ? "date_trunc('month', v.data_visita)::date" : "v.data_visita", SITUACAO_FF, noIntervalo,
+                    porMes ? "MM/YYYY" : "DD/MM", colunas,
+                    porMes ? "date_trunc('month', ?::date)" : "?::date", porMes ? "date_trunc('month', ?::date)" : "?::date",
+                    porMes ? "month" : "day"), argsSerieI.toArray()));
+            jdbc.query("select v.tipo_procedimento, count(*) " + noIntervalo + " group by 1 order by 2 desc",
+                    rs -> { tipos.put(rs.getString(1), rs.getLong(2)); }, argsIntervalo.toArray());
+            r.put("porTipo", tipos);
+            r.put("composicao", composicao(noIntervalo, argsIntervalo));
             return r;
         }
         boolean dias = p.unidade() == 'd';
@@ -209,6 +238,33 @@ public class InicioController {
      * Lotes por intervalo. Em dias usa a data de producao do lote; em horas e minutos usa o momento
      * em que o lote foi registrado, pois a data de producao nao tem hora.
      */
+    /** Intervalo "AAAA-MM-DD_AAAA-MM-DD" (de ... ate ..., em qualquer ordem) ou null se o texto nao for um. */
+    static java.time.LocalDate[] intervalo(String texto) {
+        var m = INTERVALO.matcher(Objects.toString(texto, "").trim());
+        if (!m.matches()) return null;
+        try {
+            var de = java.time.LocalDate.parse(m.group(1)); var ate = java.time.LocalDate.parse(m.group(2));
+            return ate.isBefore(de) ? new java.time.LocalDate[] {ate, de} : new java.time.LocalDate[] {de, ate};
+        } catch (java.time.format.DateTimeParseException e) { return null; }
+    }
+    /** Acima de 92 dias o grafico agrupa por mes para nao virar uma regua de barras. */
+    static boolean porMes(java.time.LocalDate[] iv) { return java.time.temporal.ChronoUnit.DAYS.between(iv[0], iv[1]) + 1 > 92; }
+
+    private List<Map<String, Object>> serieProducao(java.time.LocalDate[] iv) {
+        boolean mes = porMes(iv);
+        return jdbc.queryForList("""
+                select to_char(d, '%s') as dia, count(l.id) as total,
+                  count(l.id) filter (where l.status = 'RASCUNHO') as rascunho,
+                  count(l.id) filter (where l.status = 'CONFERIDO') as conferido,
+                  count(l.id) filter (where l.status = 'ENVIADO') as enviado
+                from generate_series(%s, %s, interval '1 %s') d
+                left join producao_lote l on %s = d::date and l.data_producao between ?::date and ?::date
+                group by d order by d""".formatted(mes ? "MM/YYYY" : "DD/MM",
+                mes ? "date_trunc('month', ?::date)" : "?::date", mes ? "date_trunc('month', ?::date)" : "?::date",
+                mes ? "month" : "day", mes ? "date_trunc('month', l.data_producao)::date" : "l.data_producao"),
+                iv[0], iv[1], iv[0], iv[1]);
+    }
+
     private List<Map<String, Object>> serieProducao(Periodo p) {
         if (p.unidade() == 'd') return jdbc.queryForList("""
                 select to_char(d, 'DD/MM') as dia, count(l.id) as total,
@@ -233,23 +289,28 @@ public class InicioController {
      * Chamados com prazo de SLA (cancelados ficam de fora) e quantos estao ou ficaram dentro do prazo:
      * resolvido/fechado ate o prazo, ou ainda aberto e com o prazo nao vencido.
      */
-    private Map<String, Long> slaChamados(Periodo p) {
+    private Map<String, Long> slaChamados(String periodo) {
+        var iv = intervalo(periodo); var p = iv == null ? Periodo.ler(periodo, null) : null;
         String sql = """
                 select count(*) filter (where prazo_sla_em is not null) as total,
                   count(*) filter (where prazo_sla_em is not null and coalesce(resolvido_em, fechado_em, now()) <= prazo_sla_em) as no_prazo
                 from chamado_suporte where status <> 'CANCELADO'""";
         var m = new LinkedHashMap<String, Long>();
         org.springframework.jdbc.core.RowCallbackHandler ler = rs -> { m.put("total", rs.getLong(1)); m.put("noPrazo", rs.getLong(2)); };
-        if (p == null) jdbc.query(sql, ler);
+        if (iv != null) jdbc.query(sql + " and criado_em::date between ?::date and ?::date", ler, iv[0], iv[1]);
+        else if (p == null) jdbc.query(sql, ler);
         else jdbc.query(sql + " and criado_em >= now() - ? * interval '1 minute'", ler, p.minutos());
         m.putIfAbsent("total", 0L); m.putIfAbsent("noPrazo", 0L);
         return m;
     }
 
     /** Contagem por situacao dos registros criados no periodo (sem periodo: todos). */
-    private Map<String, Long> agruparNoPeriodo(String tabela, Periodo p) {
+    private Map<String, Long> agruparNoPeriodo(String tabela, String periodo) {
         var m = new LinkedHashMap<String, Long>();
-        if (p == null) jdbc.query("select status, count(*) from " + tabela + " group by status", rs -> { m.put(rs.getString(1), rs.getLong(2)); });
+        var iv = intervalo(periodo); var p = iv == null ? Periodo.ler(periodo, null) : null;
+        if (iv != null) jdbc.query("select status, count(*) from " + tabela + " where criado_em::date between ?::date and ?::date group by status",
+                rs -> { m.put(rs.getString(1), rs.getLong(2)); }, iv[0], iv[1]);
+        else if (p == null) jdbc.query("select status, count(*) from " + tabela + " group by status", rs -> { m.put(rs.getString(1), rs.getLong(2)); });
         else jdbc.query("select status, count(*) from " + tabela + " where criado_em >= now() - ? * interval '1 minute' group by status",
                 rs -> { m.put(rs.getString(1), rs.getLong(2)); }, p.minutos());
         return m;
