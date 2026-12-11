@@ -292,3 +292,40 @@ a.ini-chip:hover span { transform: translateX(3px); }
 .ini-ff-resumo a { margin-left: auto; color: var(--green); font-weight: 600; text-decoration: none; white-space: nowrap; }
 .ini-ff-resumo a:hover { text-decoration: underline; }
 [data-card="faturado"] .ini-ff-grafico { margin-bottom: 30px; }
+
+/* intervalo "de ... ate ..." do Fechamento Faturado: botao com as datas e painel de atalhos, estilo site de passagem */
+.ini-ff-periodo, .ini-cab-filtro { position: relative; }
+.ini-intervalo-botao { display: inline-flex; align-items: center; gap: 8px; height: 32px; padding: 0 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--text); font-size: 12.5px; font-variant-numeric: tabular-nums; cursor: pointer; }
+.ini-intervalo-botao[hidden], .ini-intervalo-painel[hidden] { display: none; }
+.ini-intervalo-botao:hover, .ini-intervalo-botao:focus-visible { border-color: var(--primary); }
+.ini-intervalo-botao i { font-style: normal; color: var(--primary); }
+.ini-intervalo-painel { position: absolute; top: calc(100% + 6px); right: 0; z-index: 30; width: min(380px, 92vw); padding: 14px; display: grid; gap: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); box-shadow: 0 12px 32px rgba(0,0,0,.18); }
+:root[data-theme="dark"] .ini-intervalo-painel { color-scheme: dark; }
+.ini-intervalo-datas { display: grid; grid-template-columns: 1fr auto 1fr; align-items: end; gap: 8px; }
+.ini-intervalo-datas label { display: grid; gap: 3px; font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+.ini-intervalo-datas input { min-height: 34px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--text); font-size: 13px; }
+.ini-intervalo-seta { padding-bottom: 8px; color: var(--primary); }
+.ini-intervalo-atalhos { display: flex; flex-wrap: wrap; gap: 6px; }
+.ini-intervalo-atalhos button { padding: 5px 10px; border: 1px solid var(--line); border-radius: 999px; background: transparent; color: var(--text); font-size: 12px; cursor: pointer; }
+.ini-intervalo-atalhos button:hover { border-color: var(--primary); color: var(--primary); }
+.ini-intervalo-acoes { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.ini-intervalo-acoes small { color: var(--muted); font-size: 12px; }
+.ini-intervalo-aplicar { padding: 6px 14px; border: 0; border-radius: 8px; background: var(--primary); color: #fff; font-size: 12.5px; font-weight: 600; cursor: pointer; }
+.ini-intervalo-aplicar:disabled { opacity: .5; cursor: not-allowed; }
+/* card com o painel aberto fica por cima dos vizinhos (a animacao de entrada cria um contexto de empilhamento por card) */
+.ini-painel:has(.ini-intervalo-painel:not([hidden])) { position: relative; z-index: 20; }
+
+/* Service Desk em largura total no fim da tela: situacoes grandes a esquerda, SLA a direita */
+.ini-painel-sd #inicio-chamados { display: grid; grid-template-columns: minmax(0, 2fr) minmax(220px, 1fr); gap: 24px; align-items: center; min-height: 190px; }
+.ini-painel-sd .ini-status { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; }
+.ini-painel-sd .ini-status a { padding: 18px 16px 16px; border-radius: 12px; gap: 6px; }
+.ini-painel-sd .ini-status b { font-size: 32px; }
+.ini-painel-sd .ini-status span { font-size: 13px; }
+.ini-painel-sd .ini-sla { margin: 0; padding: 4px 0 4px 24px; border-top: 0; border-left: 1px dashed var(--line); gap: 10px; }
+.ini-painel-sd .ini-sla-cab b { font-size: 32px; }
+.ini-painel-sd .ini-sla-barra { height: 14px; }
+@media (max-width: 1080px) {
+  .ini-painel-sd #inicio-chamados { grid-template-columns: 1fr; }
+  .ini-painel-sd .ini-sla { padding: 14px 0 0; border-left: 0; border-top: 1px dashed var(--line); }
+}
+@media (max-width: 640px) { .ini-painel-sd .ini-status { grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); } }
