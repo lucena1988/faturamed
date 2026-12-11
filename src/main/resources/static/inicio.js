@@ -159,7 +159,7 @@
       <div class="ini-intervalo-acoes"><small></small><button type="button" class="ini-intervalo-aplicar">Aplicar</button></div>`;
     ctl.after(botao); botao.after(painel);
     const [cDe, cAte] = painel.querySelectorAll('input[type=date]'), aviso = painel.querySelector('small');
-    const rotular = () => { botao.innerHTML = `<span>${brDia(ctl.dataset.de)}</span><i aria-hidden="true">→</i><span>${brDia(ctl.dataset.ate)}</span>`; };
+    const rotular = () => { botao.innerHTML = `<span>${esc(brDia(ctl.dataset.de))}</span><i aria-hidden="true">→</i><span>${esc(brDia(ctl.dataset.ate))}</span>`; };
     const conferir = () => {
       const ok = cDe.value && cAte.value && cDe.value <= cAte.value;
       painel.querySelector('.ini-intervalo-aplicar').disabled = !ok;
@@ -183,7 +183,7 @@
   function valorPeriodo(nome) {
     const ctl = $(`.ini-periodo-ctl[data-periodo="${nome}"]`), sel = ctl.querySelector('select');
     if (!sel.value) return '';
-    if (sel.value === 'r') return `${ctl.dataset.de}_${ctl.dataset.ate}`;
+    if (sel.value === 'r') { const v = `${ctl.dataset.de}_${ctl.dataset.ate}`; return /^\d{4}-\d{2}-\d{2}_\d{4}-\d{2}-\d{2}$/.test(v) ? v : ''; }
     return `${Math.max(1, parseInt(ctl.querySelector('input').value, 10) || 1)}${sel.value}`;
   }
 
@@ -299,8 +299,8 @@
     const v = dias.map(d => Number(d.total) || 0), total = v.reduce((a, b) => a + b, 0);
     const dataBr = d => d ? String(d).slice(0, 10).split('-').reverse().join('/') : '';
     carregarComposicao().catch(() => {});
-    if (!total) { alvo.innerHTML = `<p class="ini-vazio">Nenhum procedimento ${tudo ? 'importado' : noPeriodo(periodo)}${filtros.length ? ' com estes filtros' : ''}.${tudo ? '' : iv || un === 'd'
-      ? (r.ultimaData ? ` O último procedimento é de <b>${dataBr(r.ultimaData)}</b>; aumente o período ou escolha <b>Todo o período</b>.` : '')
+    if (!total) { alvo.innerHTML = `<p class="ini-vazio">Nenhum procedimento ${tudo ? 'importado' : esc(noPeriodo(periodo))}${filtros.length ? ' com estes filtros' : ''}.${tudo ? '' : iv || un === 'd'
+      ? (r.ultimaData ? ` O último procedimento é de <b>${esc(dataBr(r.ultimaData))}</b>; aumente o período ou escolha <b>Todo o período</b>.` : '')
       : (r.ultimaImportacao ? ` Em horas e minutos vale o momento da importação; a última foi em <b>${esc(r.ultimaImportacao)}</b>. Use dias ou <b>Todo o período</b>.` : '')}</p>`; return; }
     const max = Math.max(1, ...v), media = total / v.length, passo = Math.max(1, Math.ceil(dias.length / 7)), pico = Math.max(...v);
     const somas = Object.fromEntries(SIT_FF.map(([k]) => [k, dias.reduce((a, d) => a + (Number(d[k]) || 0), 0)]));
