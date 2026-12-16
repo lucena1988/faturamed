@@ -44,6 +44,7 @@ RE_CORTE_ROTULO_FIM = re.compile(
     re.IGNORECASE,
 )
 RE_SO_ATEND = re.compile(r"^\d{7,10}$")
+RE_TARJA_PAC = re.compile(r"^[PF][Aa][Cc][\s.:;\-]", re.IGNORECASE)
 
 # Evita ruido de logs do RapidOCR no stdout (o protocolo usa stdout apenas para JSON)
 os.environ.setdefault("OMP_NUM_THREADS", "2")
@@ -231,6 +232,48 @@ def _parece_nome_recuperado(texto: str) -> bool:
     return letras >= 5 and sem_espacos > 0 and letras >= sem_espacos * 0.85
 
 
+def melhorar_tarjas_pac(
+    img_proc,
+    caixas: list[dict[str, Any]],
+    motor,
+    cv2,
+) -> list[dict[str, Any]]:
+    """
+    Nas etiquetas ambulatoriais com tarja preta ('PAC: Nome' em branco no fundo preto),
+    quando a faixa sai riscada (confianca < 0.88), testa inverter as cores em 2x e so
+    substitui se a leitura invertida tiver confianca superior.
+    """
+    if not caixas:
+        return caixas
+    h_img, w_img = img_proc.shape[:2]
+    saida = []
+    for c in caixas:
+        if RE_TARJA_PAC.match(c["texto"]) and c["confianca"] < 0.88:
+            x0 = max(0, c["x"] - 6)
+            y0 = max(0, c["y"] - 4)
+            x1 = min(w_img, c["x"] + c["w"] + 20)
+            y1 = min(h_img, c["y"] + c["h"] + 4)
+            crop = img_proc[y0:y1, x0:x1]
+            if crop.size > 0:
+                inv = 255 - crop
+                up = cv2.resize(inv, None, fx=2.0, fy=2.0, interpolation=cv2.INTER_CUBIC)
+                try:
+                    res = motor(up, use_det=False, use_cls=False, use_rec=True)
+                    txts = getattr(res, "txts", None) or []
+                    scores = getattr(res, "scores", None) or []
+                    if txts and scores:
+                        txt_inv = (txts[0] or "").strip()
+                        sc_inv = float(scores[0])
+                        if sc_inv > c["confianca"] + 0.02 and RE_TARJA_PAC.match(txt_inv):
+                            c = dict(c)
+                            c["texto"] = txt_inv
+                            c["confianca"] = round(sc_inv, 4)
+                except Exception:
+                    pass
+        saida.append(c)
+    return saida
+
+
 def recuperar_nomes_acima_nome_social(
     img_proc,
     caixas: list[dict[str, Any]],
@@ -257,8 +300,10 @@ def recuperar_nomes_acima_nome_social(
             and c["y"] < ns["y"] + 4
             and (c["y"] + c["h"]) >= faixa_topo
             and abs(c["x"] - ns["x"]) <= max(80, ns["w"])
-            and not RE_ROTULO_LINHA.search(c["texto"])
-            and _parece_nome_recuperado(c["texto"])
+            and (
+                RE_TARJA_PAC.match(c["texto"])
+                or (not RE_ROTULO_LINHA.search(c["texto"]) and _parece_nome_recuperado(c["texto"]))
+            )
             for c in caixas
         )
         if ja_tem_nome:
@@ -349,6 +394,7 @@ def processar_arquivo(caminho_str: str, ctx) -> dict[str, Any]:
                 }
             )
 
+    caixas = melhorar_tarjas_pac(img_proc, caixas, motor, cv2)
     caixas = recuperar_nomes_acima_nome_social(img_proc, caixas, motor, cv2)
     barcodes = ler_barcodes(img_orig, img_proc, escala, zxingcpp)
     barcodes = ler_barcodes_por_ancoras(img_proc, caixas, barcodes, cv2, zxingcpp)

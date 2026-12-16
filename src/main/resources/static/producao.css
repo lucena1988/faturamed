@@ -74,6 +74,12 @@ main.account-workspace.prod-pagina { max-width: none; width: auto; margin-left: 
 .prod-bloco-linha { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .prod-bloco-acoes { display: flex; flex-direction: column; gap: 6px; margin-top: 2px; }
 .prod-bloco-acoes button { width: 100%; min-height: 34px; padding: 6px 10px; font-size: .84rem; }
+.prod-opcoes-excel .prod-opcoes-lista { bottom: calc(100% + 8px); top: auto; right: 0; left: auto; width: 320px; }
+.prod-opcoes-excel .prod-opcoes-lista label { font-size: .84rem; align-items: flex-start; line-height: 1.3; }
+.prod-tabela-avulsa table { min-width: 1200px; }
+.prod-tabela-avulsa td input[data-campo="data"] { min-width: 136px; }
+.prod-tabela-avulsa td select[data-campo="periodo"] { min-width: 104px; }
+.prod-tabela-avulsa td input[data-campo="convenio"], .prod-tabela-avulsa td input[data-campo="medico"] { min-width: 150px; }
 .prod-upload.carregando { pointer-events: none; opacity: .8; }
 #lotes tr[data-id]:focus-visible { outline: 3px solid var(--focus, var(--primary)); outline-offset: -3px; }
 

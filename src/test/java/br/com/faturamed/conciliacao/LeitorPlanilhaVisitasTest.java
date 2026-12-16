@@ -3,8 +3,10 @@ package br.com.faturamed.conciliacao;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import br.com.faturamed.producao.ExportadorPlanilhaAvulsa;
 import java.io.ByteArrayOutputStream;
 import java.time.LocalDate;
+import java.util.List;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -374,5 +376,58 @@ class LeitorPlanilhaVisitasTest {
             assertThat(registros).hasSize(1);
             assertThat(registros.getFirst().valorTotal()).isEqualByComparingTo("273.95");
         }
+    }
+
+    @Test
+    @DisplayName("CH-2026-0022: Planilha gerada por ExportadorPlanilhaAvulsa (com separadores amarelos) e aceita direto em Importar e conciliar")
+    void importaPlanilhaGeradaPelaFerramentaAvulsaSemAlterarLayout() throws Exception {
+        byte[] xlsx = new ExportadorPlanilhaAvulsa().exportar(new ExportadorPlanilhaAvulsa.Pedido(
+                "ECO Infantil",
+                "Hospital Sao Luiz Sao Caetano",
+                true,
+                true,
+                true,
+                List.of(
+                        new ExportadorPlanilhaAvulsa.Linha("2026-11-02", "57518808", "MANHA", "BRADESCO SEGUR",
+                                "Rafaela Ribeiro Moretti", "ECO", "VANESKA", "Top Nacional", "1234", "10/05/2018", "02/11/2026 08:10", "Dr. Sol"),
+                        new ExportadorPlanilhaAvulsa.Linha("2026-11-03", "58556050", "TARDE", "Sul America",
+                                "Camila Mascaro Coelho", "FETAL", "DANIELLE", "", "", "", "", ""))));
+
+        var linhas = new LeitorPlanilhaVisitas().ler(new MockMultipartFile("producao", "producao-eco-infantil.xlsx",
+                "application/octet-stream", xlsx), false);
+
+        assertThat(linhas).hasSize(2);
+        var primeira = linhas.getFirst();
+        assertThat(primeira.campo("Atendimento")).isEqualTo("57518808");
+        assertThat(LeitorPlanilhaVisitas.data(primeira.campo("Dt."), primeira.numero())).isEqualTo(LocalDate.of(2026, 11, 2));
+        assertThat(primeira.campo("Paciente")).isEqualTo("Rafaela Ribeiro Moretti");
+        assertThat(primeira.campo("Convenio")).isEqualTo("BRADESCO SEGUR");
+        assertThat(primeira.campo("Medico")).isEqualTo("VANESKA");
+        assertThat(ConciliadorVisitas.nomeProducao(primeira.campos())).isEqualTo("ECO");
+
+        var segunda = linhas.get(1);
+        assertThat(segunda.campo("Atendimento")).isEqualTo("58556050");
+        assertThat(LeitorPlanilhaVisitas.data(segunda.campo("Dt."), segunda.numero())).isEqualTo(LocalDate.of(2026, 11, 3));
+        assertThat(segunda.campo("Medico")).isEqualTo("DANIELLE");
+        assertThat(ConciliadorVisitas.nomeProducao(segunda.campos())).isEqualTo("FETAL");
+
+        var hospital = ler(true, new String[][] {
+                {"Atendimento", "Data Consumo", "Medico", "Cod Produto", "Produto", "Valor Tot", "Vl. A Repassar", "Setor"},
+                {"57518808", "2026-11-02", "VANESKA", "40901106", "ECO", "200.00", "100.00", "Faturado"}});
+        var relatorio = new ConciliadorVisitas().conciliar("Hospital", "producao.xlsx", "hospital.xlsx", linhas, hospital);
+        assertThat(relatorio.visitas().getFirst().status()).isEqualTo(ConciliadorVisitas.Status.PAGA);
+        assertThat(relatorio.visitas().get(1).status()).isEqualTo(ConciliadorVisitas.Status.PENDENTE);
+    }
+
+    @Test
+    @DisplayName("CH-2026-0022: Linha de metadados com rotulo Data acima do cabecalho real nao gera falso positivo")
+    void linhaDeMetadadosComDataAcimaDoCabecalhoRealNaoConfundeLeitor() throws Exception {
+        var linhas = ler(false, new String[][] {
+                {"Data", "02/11/2026", ""},
+                {"Atendimento", "Dt.", "Medico"},
+                {"99100", "02/11/2026", "Dra. Carla"}});
+        assertThat(linhas).hasSize(1);
+        assertThat(linhas.getFirst().campo("Atendimento")).isEqualTo("99100");
+        assertThat(linhas.getFirst().campo("Medico")).isEqualTo("Dra. Carla");
     }
 }

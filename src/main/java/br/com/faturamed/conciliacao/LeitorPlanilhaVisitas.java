@@ -225,6 +225,15 @@ public class LeitorPlanilhaVisitas {
             "nm medico laudo", "Medico",
             "nm paciente", "Paciente");
 
+    // Layout da ferramenta "Gerar planilha (IA)" e planilhas operacionais de caderno (DATA, ATEND, CONV, NOME...).
+    private static final Map<String, String> APELIDOS_PLANILHA_AVULSA = Map.of(
+            "atend", "Atendimento",
+            "atend.", "Atendimento",
+            "data", "Dt.",
+            "nome", "Paciente",
+            "conv", "Convenio",
+            "conv.", "Convenio");
+
     // Exportacao de exames do sistema do hospital (Laudado por, Data execucao...) usada como producao:
     // sem a coluna Dt., a data de execucao identifica a visita e o medico que laudou, o profissional.
     private static Map<Integer, String> apelidarProducao(Map<Integer, String> cabecalho) {
@@ -234,6 +243,20 @@ public class LeitorPlanilhaVisitas {
             Map<Integer, String> alternativo = new LinkedHashMap<>();
             cabecalho.forEach((col, label) -> alternativo.put(col, APELIDOS_PRODUCAO_ALTERNATIVA.getOrDefault(rotulo(label), label)));
             return alternativo;
+        }
+        boolean layoutPlanilhaAvulsa = !rotulos.contains("dt.") && (
+                rotulos.contains("atend") || rotulos.contains("atend.")
+                || (rotulos.contains("data") && (rotulos.contains("atendimento") || rotulos.contains("medico")
+                        || rotulos.contains("procedimento") || rotulos.contains("nome") || rotulos.contains("paciente"))));
+        if (layoutPlanilhaAvulsa) {
+            Map<Integer, String> avulsa = new LinkedHashMap<>();
+            cabecalho.forEach((col, label) -> {
+                String r = rotulo(label);
+                String apelido = APELIDOS_PLANILHA_AVULSA.get(r);
+                boolean conflita = apelido != null && rotulos.contains(normalizar(apelido));
+                avulsa.put(col, apelido != null && !conflita ? apelido : label);
+            });
+            return avulsa;
         }
         if (rotulos.contains("dt.") || !rotulos.contains("data execucao")) return cabecalho;
         boolean semMedico = !rotulos.contains("medico");
