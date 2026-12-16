@@ -12,3 +12,7 @@ outputs/
 __pycache__/
 dashboard-testes.html
 ocr-amostras/
+
+# Pasta que a extensao Java do VS Code cria no repo quando o pom manda o build
+# para ${java.io.tmpdir}/faturamed-build (perfil windows-local-build)
+*_faturamed-build_*/
