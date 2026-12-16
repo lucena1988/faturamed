@@ -329,3 +329,9 @@ a.ini-chip:hover span { transform: translateX(3px); }
   .ini-painel-sd .ini-sla { padding: 14px 0 0; border-left: 0; border-top: 1px dashed var(--line); }
 }
 @media (max-width: 640px) { .ini-painel-sd .ini-status { grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); } }
+
+/* Fechamento Faturado cresce quando o intervalo "de ... ate ..." acrescenta a linha das datas,
+   em vez de cortar a legenda; a Composicao ao lado estica junto (mesma linha da grade) */
+.ini-painel-duplo[data-card="faturado"], .ini-painel-duplo[data-card="composicao"] { height: auto; min-height: 440px; overflow: visible; }
+[data-card="faturado"] .ini-ff-grafico { flex: none; height: 200px; }
+[data-card="faturado"] .ini-ff-rodape { flex: none; }
