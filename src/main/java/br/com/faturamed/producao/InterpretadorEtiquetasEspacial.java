@@ -29,7 +29,9 @@ final class InterpretadorEtiquetasEspacial {
 
     private static final Pattern DATA_HORA = Pattern.compile("(\\d{2}/\\d{2}/\\d{4})\\s*[-—–=.]*\\s*(\\d{1,2}[:.]\\d{2})?");
     private static final Pattern PRESCRICAO = Pattern.compile("N[rt][.,]?\\s*Pr[e8o]?\\w*\\s*[:;.,]?\\s*(\\d{7,11})", I);
-    private static final Pattern PACIENTE = Pattern.compile("P?aciente\\s*[:;\\-.]?\\s*(.+)", I);
+    private static final Pattern PACIENTE = Pattern.compile("P?aciente\\s*[:;\\-.]?\\s*(.+?)(?:\\s{2,}|\\s+[FAPRH][il1]{1,2}[il1]?[aeo][cçs][aeo0]{1,2}|$)", I);
+    private static final Pattern PAC_ROTULO = Pattern.compile("^(?:[PF][Aa][Ccrt])(?:\\s*[:;.,\\-]\\s*|\\s+)([A-Za-zÀ-ÿ].+)", I);
+    private static final Pattern RODAPE_TARJA = Pattern.compile("^(?:A[ltri1]?[eo]nd\\s*:|CT\\s*:)", I);
     private static final Pattern PRONTUARIO = Pattern.compile("(?<!Nr\\.\\s)Pr[o0a][nmr]?[tl1uβßb]?[a-zA-Zβß]*\\s*[:;.,#]?\\s*(\\d{4,9})(?!\\d)", I);
     private static final Pattern NASCIMENTO = Pattern.compile("(?:\\b[D0O][NT71]|N[aeo][scn58]\\w*)\\s*[:;.,]?\\s*(\\d{2}/\\d{2}/\\d{4})", I);
     private static final Pattern COD_CONV_PLANO = Pattern.compile(
@@ -37,7 +39,7 @@ final class InterpretadorEtiquetasEspacial {
     private static final Pattern COD_CONV_SEM_PLANO = Pattern.compile(
             "(?:C[o0a][d1l]\\s*[-—–=]?\\s*)?C[o0][nmr]?[vyw]\\w*\\s*[:;.,]?\\s*(\\d{1,4})\\s*[-—–=]\\s*(.+?)(?:\\s{2,}|$)", I);
     private static final Pattern CONVENIO = Pattern.compile(
-            "Conv[eêo]?n?[il1]o\\s*[:;.]?\\s*(.+?)(?:\\s{2,}|\\s+P[li1][aeo][nmr][o0aes]*\\s*[:;]|$)", I);
+            "(?:C[o0]nv[eêo]?[nmr]?[il1t]?o|Conv\\.)\\s*[:;.]?\\s*(.+?)(?:\\s{2,}|\\s+P[li1][aeo][nmr][o0aes]*\\s*[:;]|$)", I);
     private static final Pattern PLANO = Pattern.compile(
             "P[li1][aeo][nmr][o0aes]*\\s*[:;]\\s*(.+?)(?:\\s{2,}|\\s+(?:Cart|Cert|Carl|Guia|Senha)\\s*[:;]|$)", I);
     private static final Pattern CARTEIRINHA = Pattern.compile(
@@ -56,7 +58,9 @@ final class InterpretadorEtiquetasEspacial {
     private static final Pattern NOME_SOCIAL = Pattern.compile("N[o0][mr][sre1i]{1,2}\\s*_?\\s*S[o0a][cçt][il1t][aeo][l1]?", I);
     private static final Set<String> PREPOSICOES_NOME = Set.of("DA", "DE", "DO", "DI", "DU", "LA", "LE", "EL", "AL", "E");
     private static final Pattern LINHA_ROTULO = Pattern.compile(
-            "(?i).*(?:Atend|Alend|Arend|Aend|Dt\\.?\\s*Entr|Cod\\s*-|Conv|Plano|Cart|Guia|Gula|Senha|Nasc|Pront|Filiac|Nome\\s*_?\\s*Soc|Nr\\.?\\s*Guia|Apos\\s*:|MD\\s*\\.|SADT|DN\\s*:).*");
+            "(?i).*(?:Atend|Alend|Arend|Aend|Aiend|Dt\\.?\\s*Entr|Cod\\s*-|Conv|Convento|Convenlo|CAIV|Plano|Pleno|Plenio|Cart|Guia|Gula|Senha|Nasc|Pront|Filiac|Nome\\s*_?\\s*Soc|Nr\\.?\\s*Guia|Apos\\s*[:/]|Leito\\s*:|Idade\\s*:|CT\\s*:|MD\\s*\\.|SADT|DN\\s*:).*");
+    private static final Pattern NAO_E_NOME_PESSOA = Pattern.compile(
+            "(?i).*(?:bradesc|braden|sul\\s*amer|amariaa|amil|unimed|notre\\s*dame|care\\s*plus|mediservice|cabesp|omint|porto\\s*saud|nacional|naslonal|especial|adaptado|premium|rede\\s+nac|eletiv|internad|avalia[cç]|\\beco\\b|ecott|fetal|holter|mapa\\b|ecg\\b|infantil|sufantie|crm/?sp).*");
     private static final Pattern SO_NUMERO_ATEND = Pattern.compile("^\\d{7,10}$");
 
     private static final class EtiquetaEmConstrucao {
@@ -142,21 +146,67 @@ final class InterpretadorEtiquetasEspacial {
                     .filter(c -> c.x() >= xMin && c.x() < xMax)
                     .toList();
 
-            for (int i = 0; i < ancorasCol.size(); i++) {
+            // Pre-classifica cada ancora: etiquetas ambulatoriais com tarja preta ("PAC: Nome") tem Atend: no rodape;
+            // etiquetas internado/ECG/SADT tem Atend: no topo. Os dois modelos podem aparecer misturados na mesma folha.
+            int nAnc = ancorasCol.size();
+            boolean[] rodape = new boolean[nAnc];
+            int[] topoAnc = new int[nAnc];
+            for (int i = 0; i < nAnc; i++) {
                 CaixaTexto anc = ancorasCol.get(i);
-                CaixaTexto prox = (i + 1 < ancorasCol.size()) ? ancorasCol.get(i + 1) : null;
-                int folgaTopo = 14;
-                int yMinBc = anc.centroY() - 25;
-                int yMaxBc = prox != null ? prox.centroY() - 12 : anc.centroY() + (int) Math.round(espacoTipico * 1.28);
+                int yPrevFim = i > 0 ? ancorasCol.get(i - 1).yFim() : -1000;
+                int maxBuscaAcima = Math.max(150, (int) Math.round(espacoTipico * 0.85));
+                CaixaTexto pacAcima = caixasCol.stream()
+                        .filter(c -> c != anc && c.y() > yPrevFim && c.y() < anc.y() - 18 && (anc.y() - c.y()) <= maxBuscaAcima)
+                        .filter(c -> Math.abs(c.x() - anc.x()) <= 180)
+                        .filter(c -> PAC_ROTULO.matcher(c.texto().trim()).find())
+                        .max(Comparator.comparingInt(CaixaTexto::y))
+                        .orElse(null);
+                boolean temRodapeTarja = !anc.texto().toLowerCase(Locale.ROOT).contains("prontuario")
+                        && caixasCol.stream().anyMatch(c -> c != anc
+                                && c.y() > anc.y() + 4 && (c.y() - anc.y()) <= 48
+                                && Math.abs(c.x() - anc.x()) <= 360
+                                && RODAPE_TARJA.matcher(c.texto().trim()).find());
+                if (pacAcima != null || temRodapeTarja) {
+                    rodape[i] = true;
+                    topoAnc[i] = pacAcima != null
+                            ? pacAcima.y() - 12
+                            : Math.max(yPrevFim + 4, anc.y() - Math.max(95, (int) Math.round(espacoTipico * 0.62)));
+                } else {
+                    rodape[i] = false;
+                    topoAnc[i] = anc.y() - 14;
+                }
+            }
 
+            for (int i = 0; i < nAnc; i++) {
+                CaixaTexto anc = ancorasCol.get(i);
+                CaixaTexto prox = (i + 1 < nAnc) ? ancorasCol.get(i + 1) : null;
+                int folgaTopo = 14;
+                int yMinBc = rodape[i] ? topoAnc[i] : anc.centroY() - 25;
+                int yMaxBc = rodape[i]
+                        ? anc.yFim() + 55
+                        : (prox != null ? (rodape[i + 1] ? topoAnc[i + 1] : prox.centroY() - 12) : anc.centroY() + (int) Math.round(espacoTipico * 1.28));
+
+                final int idx = i;
                 List<CaixaTexto> bloco = caixasCol.stream()
                         .filter(c -> {
                             int cx = c.centroX();
                             int cy = c.centroY();
-                            double limiteSup = anc.yNaPosicao(cx) - folgaTopo;
-                            double limiteInf = prox != null
-                                    ? prox.yNaPosicao(cx) - folgaTopo
-                                    : anc.yNaPosicao(cx) + espacoTipico * 1.28;
+                            double limiteSup = rodape[idx]
+                                    ? topoAnc[idx] + (anc.yNaPosicao(cx) - anc.centroY())
+                                    : anc.yNaPosicao(cx) - folgaTopo;
+                            double limiteInf;
+                            if (prox != null) {
+                                limiteInf = rodape[idx + 1]
+                                        ? topoAnc[idx + 1] + (prox.yNaPosicao(cx) - prox.centroY())
+                                        : prox.yNaPosicao(cx) - folgaTopo;
+                                if (rodape[idx]) {
+                                    limiteInf = Math.min(limiteInf, anc.yFim() + 48);
+                                }
+                            } else {
+                                limiteInf = rodape[idx]
+                                        ? anc.yFim() + 48
+                                        : anc.yNaPosicao(cx) + espacoTipico * 1.28;
+                            }
                             return cy >= limiteSup && cy < limiteInf;
                         })
                         .toList();
@@ -325,6 +375,16 @@ final class InterpretadorEtiquetasEspacial {
 
             if (e.paciente.isEmpty()) {
                 String p = grupo(PACIENTE, linha);
+                if (p.isEmpty()) {
+                    for (CaixaTexto c : linhaCaixas) {
+                        String tp = grupo(PAC_ROTULO, c.texto().trim());
+                        if (!tp.isEmpty()) {
+                            p = tp;
+                            confLinha = c.confianca();
+                            break;
+                        }
+                    }
+                }
                 if (!p.isEmpty()) {
                     e.paciente = limparPontuacaoFinal(p);
                     e.confPaciente = confLinha;
@@ -421,9 +481,10 @@ final class InterpretadorEtiquetasEspacial {
             }
             if (melhor != null) return melhor;
         }
-        // Fallback: caixa com cara de nome de pessoa logo abaixo da ancora
+        // Fallback: caixa com cara de nome de pessoa logo abaixo da ancora (ignorando anotacoes a direita)
+        int limiteDir = Math.max(ancora.xFim() + 40, ancora.x() + 360);
         return bloco.stream()
-                .filter(c -> c != ancora && c.y() > ancora.y())
+                .filter(c -> c != ancora && c.y() > ancora.y() && c.x() < limiteDir)
                 .filter(c -> !LINHA_ROTULO.matcher(c.texto()).matches())
                 .filter(c -> pareceNomePessoa(c.texto()))
                 .max(Comparator.comparingDouble(CaixaTexto::confianca))
@@ -447,6 +508,7 @@ final class InterpretadorEtiquetasEspacial {
         String t = s.trim();
         if (t.length() < 5 || t.length() > 80) return false;
         if (t.contains(":") || t.matches(".*\\d.*")) return false;
+        if (NAO_E_NOME_PESSOA.matcher(t).matches()) return false;
         String[] palavras = t.split("\\s+");
         if (palavras.length < 2 || palavras.length > 9) return false;
         long letras = t.chars().filter(Character::isLetter).count();

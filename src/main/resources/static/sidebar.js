@@ -18,6 +18,7 @@
       ['Fechamento e envio', 'fechamento-producao.html', null, '<path d="M4 4h16v16H4z"/><path d="M8 9h8M8 13h8M8 17h5"/>']], 'producao'],
     ['nav-producao', 'Fechamento Faturado', [
       ['Dashboard', null, 'dashboard', '<path d="M4 13h6V4H4v9Zm10 7h6V4h-6v16ZM4 20h6v-4H4v4Z"/>'],
+      ['Gerar planilha (IA)', 'gerar-planilha.html', null, '<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>'],
       ['Importar e conciliar', 'conciliacao-unica.html', null, '<path d="M4 7h10M4 12h16M4 17h10"/><path d="M17 5l3 2-3 2M17 15l3 2-3 2"/>'],
       ['Acompanhamento da base', 'base-hospitalar.html', null, '<path d="M4 21V5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v16"/><path d="M2 21h20M10 21v-4h4v4M12 7v4M10 9h4"/>'],
       ['Importações', null, 'importacoes', '<path d="M12 3v11m0 0 4-4m-4 4-4-4"/><path d="M5 15v4h14v-4"/>'],

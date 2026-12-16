@@ -202,4 +202,73 @@ class InterpretadorEtiquetasEspacialTest {
         assertThat(InterpretadorEtiquetasEspacial.nomeSuspeitoImpressao("Li Wei")).isFalse();
         assertThat(InterpretadorEtiquetasEspacial.nomeSuspeitoImpressao("Joao de Souza")).isFalse();
     }
+
+    @Test
+    void separaEtiquetasTarjaPretaComAtendNoRodapeMisturadasComInternadoSemVazarConvenioOuManuscrito() {
+        // Reproduz folha real do caderno (CH-2026-0022): Etiqueta 1 e 3 tarja preta (PAC: no topo, Atend: no rodape)
+        // intercaladas com Etiqueta 2 internado (Atend: no topo, Paciente: embaixo) + anotacoes manuscritas a direita.
+        var leitura = new LeituraEspacial(1125, 2000, List.of(
+                // Etiqueta 1 (tarja preta)
+                cx(184, 403, 220, 29, "PAC: Samuel Felix Bedin", 0.92),
+                cx(726, 424, 240, 53, "ecott-eletivo.", 0.89),
+                cx(184, 426, 97, 21, "Nome Social:", 0.98),
+                cx(181, 438, 264, 26, "Filiacao: Sabrina Felix De Melo Bedin", 0.95),
+                cx(452, 444, 180, 26, "Convenio: BRADESCO SEGUR", 0.96),
+                cx(181, 473, 124, 23, "Atend: 58676585", 0.99),
+                cx(340, 474, 112, 23, "Pront: 7682449", 0.99),
+                cx(513, 470, 141, 29, "Dt.Entr: 07/11/2026", 0.95),
+                cx(179, 494, 230, 33, "Atend:", 0.74),
+                cx(448, 493, 88, 35, "CT:", 0.83),
+
+                // Etiqueta 2 (internado)
+                cx(264, 557, 351, 33, "Atend 57518808 - Prontuario: 8574731", 0.97),
+                cx(437, 576, 228, 30, "Convenio:BRADESCO SEGUR Plano:", 0.98),
+                cx(751, 595, 167, 53, "Avaliacao", 0.85),
+                cx(439, 603, 122, 28, "Nome Social:", 0.97),
+                cx(262, 628, 290, 28, "Paciente: Rafaela Ribeiro Moretti", 0.98),
+                cx(751, 630, 210, 28, "Ecott- Internada", 0.84),
+                cx(262, 645, 232, 28, "Filiacao 1: Greyce Ribeiro", 0.97),
+
+                // Etiqueta 3 (tarja preta)
+                cx(144, 730, 329, 34, "PAc: Lorenzo Puertas Guerriero", 0.94),
+                cx(145, 754, 100, 26, "Nome Social:", 0.99),
+                cx(452, 769, 176, 28, "Convento: BRADESCO SEGUR", 0.96),
+                cx(724, 777, 234, 47, "eco sufantie", 0.82),
+                cx(144, 801, 128, 28, "Atend: 58677324", 0.99),
+                cx(305, 798, 115, 28, "Pront: 4340136", 0.99),
+                cx(479, 792, 145, 31, "Dt.Entr: 07/11/2026", 0.98),
+                cx(142, 820, 235, 36, "Atend:", 0.81),
+                cx(416, 819, 88, 34, "CT:", 0.86)
+        ), List.of());
+
+        var r = InterpretadorEtiquetasEspacial.interpretar(leitura);
+        assertThat(r.itens()).hasSize(3);
+
+        var e1 = r.itens().get(0);
+        assertThat(e1.nrAtendimento()).isEqualTo("58676585");
+        assertThat(e1.paciente()).isEqualTo("Samuel Felix Bedin");
+        assertThat(e1.convenio()).isEqualTo("BRADESCO SEGUR");
+        assertThat(e1.prontuario()).isEqualTo("7682449");
+        assertThat(e1.pendenteRevisao()).isFalse();
+
+        var e2 = r.itens().get(1);
+        assertThat(e2.nrAtendimento()).isEqualTo("57518808");
+        assertThat(e2.paciente()).isEqualTo("Rafaela Ribeiro Moretti");
+        assertThat(e2.convenio()).isEqualTo("BRADESCO SEGUR");
+        assertThat(e2.prontuario()).isEqualTo("8574731");
+        assertThat(e2.pendenteRevisao()).isFalse();
+
+        var e3 = r.itens().get(2);
+        assertThat(e3.nrAtendimento()).isEqualTo("58677324");
+        assertThat(e3.paciente()).isEqualTo("Lorenzo Puertas Guerriero");
+        assertThat(e3.convenio()).isEqualTo("BRADESCO SEGUR");
+        assertThat(e3.prontuario()).isEqualTo("4340136");
+        assertThat(e3.pendenteRevisao()).isFalse();
+
+        // Garante que termos de convenio/plano/anotacao nao passam como nome de pessoa
+        assertThat(InterpretadorEtiquetasEspacial.pareceNomePessoa("CAIV BRADENCO BEGUR")).isFalse();
+        assertThat(InterpretadorEtiquetasEspacial.pareceNomePessoa("Conv. Sul Amariaa")).isFalse();
+        assertThat(InterpretadorEtiquetasEspacial.pareceNomePessoa("Plenio Naslonal")).isFalse();
+        assertThat(InterpretadorEtiquetasEspacial.pareceNomePessoa("eco sufantie")).isFalse();
+    }
 }

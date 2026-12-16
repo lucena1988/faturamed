@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Gerar planilha (IA) | FaturaMed</title>
+  <link rel="stylesheet" href="tokens.css?v=20261029-ui">
+  <link rel="stylesheet" href="styles.css?v=20261029-ui">
+  <link rel="stylesheet" href="identidade.css?v=20261127-menu">
+  <link rel="stylesheet" href="login.css?v=20261029-ui">
+  <link rel="stylesheet" href="tema.css?v=20261127-menu">
+  <link rel="stylesheet" href="producao.css?v=20261211-planilha">
+  <script src="tema.js?v=20261130-ambiente"></script>
+</head>
+<body>
+<main class="account-workspace prod-pagina">
+  <header class="account-heading">
+    <div>
+      <a class="company-name" href="/">FaturaMed</a>
+      <h1>Gerar planilha (IA)</h1>
+    </div>
+    <div class="session-actions">
+      <a href="/">Dashboard</a>
+      <a href="conta.html">Minha conta</a>
+      <button type="button" class="text-button" data-logout>Sair</button>
+    </div>
+  </header>
+
+  <section id="view-planilha">
+    <p class="prod-dica">Leia fotos do caderno, etiquetas ou PDFs, confira na tabela e baixe a planilha Excel pronta — sem misturar com os lotes de fechamento por produção.</p>
+
+    <form id="cabecalho" class="prod-cabecalho">
+      <label title="Opcional: ajuda a IA a reconhecer os convênios e planos deste hospital">Hospital (opcional)<select name="hospitalId" id="sel-hospital"><option value="">Nenhum / Geral</option></select></label>
+      <label title="Usado no nome do arquivo Excel exportado">Título / setor<input name="titulo" maxlength="80" placeholder="Ex.: ECO Infantil Nov-26"></label>
+      <label title="Data padrão aplicada às novas etiquetas; deixe em branco se o arquivo tiver várias datas">Data padrão<input type="date" name="dataPadrao"></label>
+      <label>Período padrão<select name="periodoPadrao"><option value="">Em branco</option><option value="MANHA">Manhã</option><option value="TARDE">Tarde</option><option value="NOITE">Noite</option><option value="INTEGRAL">Integral</option></select></label>
+      <label title="Escolha da lista ou digite o nome curto usado na planilha (ex.: DANIELLE)">Médico padrão<input name="medicoPadrao" list="lista-medicos" maxlength="120" placeholder="Opcional"></label>
+      <label title="Escolha da lista ou digite (ex.: ECO, FETAL, AVALIAÇÃO)">Procedimento padrão<input name="procedimentoPadrao" list="lista-procedimentos" maxlength="120" placeholder="Ex.: ECO, FETAL"></label>
+    </form>
+
+    <datalist id="lista-medicos"></datalist>
+    <datalist id="lista-procedimentos"></datalist>
+
+    <div class="prod-captura">
+      <div class="prod-foto">
+        <label class="secondary-button prod-upload" id="btn-foto">
+          <svg class="fm-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>
+          <span>Ler fotos ou PDF</span>
+          <input type="file" id="foto" accept="image/jpeg,image/png,image/webp,application/pdf" multiple hidden>
+        </label>
+        <p id="ocr-aviso" class="prod-dica"></p>
+        <div id="anexos-galeria" class="prod-galeria" hidden></div>
+      </div>
+
+      <div class="prod-itens">
+        <form id="rapido" class="prod-rapido">
+          <label>Nº atendimento (digite ou use o leitor)<input name="nr" inputmode="numeric" autocomplete="off" placeholder="58676585"></label>
+          <button class="secondary-button" type="submit">Adicionar etiqueta</button>
+        </form>
+
+        <div class="prod-barra-tabela">
+          <p class="prod-dica">Linhas em amarelo precisam de revisão · use o botão <b>+</b> na linha para duplicar (ex.: ECO + Avaliação)</p>
+          <details class="prod-colunas prod-data-bloco" id="box-bloco">
+            <summary class="secondary-button" title="Alterar data, período, médico ou procedimento em várias linhas de uma vez">Editar em bloco</summary>
+            <div class="prod-multi-lista prod-bloco-form">
+              <p class="prod-dica">Preencha só o que quiser alterar no intervalo (campos vazios não são mudados).</p>
+              <div class="prod-bloco-linha">
+                <label>Da linha<input type="number" id="bloco-de" min="1" value="1"></label>
+                <label>Até<input type="number" id="bloco-ate" min="1" value="1"></label>
+              </div>
+              <label>Data<input type="date" id="bloco-data"></label>
+              <label>Período<select id="bloco-periodo"><option value="">— não alterar —</option><option value="MANHA">Manhã</option><option value="TARDE">Tarde</option><option value="NOITE">Noite</option><option value="INTEGRAL">Integral</option><option value="__LIMPAR__">(Limpar período)</option></select></label>
+              <label>Médico<input id="bloco-medico" list="lista-medicos" placeholder="— não alterar —"></label>
+              <label>Procedimento<input id="bloco-procedimento" list="lista-procedimentos" placeholder="— não alterar —"></label>
+              <div class="prod-bloco-acoes">
+                <button type="button" class="primary-button" id="btn-bloco-aplicar">Aplicar intervalo</button>
+                <button type="button" class="secondary-button" id="btn-bloco-todas">Aplicar em todas</button>
+              </div>
+            </div>
+          </details>
+          <details class="prod-colunas">
+            <summary class="secondary-button">Colunas</summary>
+            <div id="colunas" class="prod-multi-lista"></div>
+          </details>
+        </div>
+
+        <div class="account-table prod-tabela prod-tabela-avulsa">
+          <table>
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>Atendimento</th>
+                <th>Data</th>
+                <th>Período</th>
+                <th>Convênio</th>
+                <th>Nome</th>
+                <th>Procedimento</th>
+                <th>Médico</th>
+                <th>Plano</th>
+                <th>Prontuário</th>
+                <th>Nasc.</th>
+                <th>Data/hora</th>
+                <th>Solicitante</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody id="itens"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <div class="fm-barra-fixa">
+      <span class="fm-barra-resumo" id="contagem">0 etiquetas</span>
+      <details class="prod-colunas prod-opcoes-excel" id="box-excel-opcoes">
+        <summary class="secondary-button" title="Configurar colunas e divisórias do Excel">Opções Excel</summary>
+        <div class="prod-multi-lista prod-opcoes-lista">
+          <label><input type="checkbox" id="opt-colunas-valor" checked>Incluir colunas em branco (Valor / Regra / Valor Total)</label>
+          <label><input type="checkbox" id="opt-detalhes-extras">Incluir detalhes extras (Plano, Prontuário, Nasc., Data/hora, Solicitante)</label>
+          <label><input type="checkbox" id="opt-separar-grupo">Separar grupos (dia/médico) com linha amarela</label>
+        </div>
+      </details>
+      <button class="secondary-button" type="button" id="btn-foco" title="Esconde menu e cabeçalho para conferir a tabela (Esc para sair)">Modo foco</button>
+      <button class="primary-button" type="button" id="btn-exportar">Baixar planilha (.xlsx)</button>
+      <button class="text-button prod-perigo" type="button" id="btn-limpar">Limpar tudo</button>
+    </div>
+  </section>
+
+  <p id="mensagem" role="status" aria-live="polite"></p>
+
+  <div id="foto-lightbox" class="prod-lightbox" hidden role="dialog" aria-modal="true" aria-label="Visualização do anexo">
+    <div class="prod-lightbox-topo">
+      <span id="foto-lightbox-titulo" class="prod-lightbox-titulo"></span>
+      <div class="prod-lightbox-acoes">
+        <a id="foto-lightbox-abrir" class="prod-lightbox-btn" target="_blank" rel="noopener noreferrer" hidden>Abrir em nova aba</a>
+        <button type="button" class="prod-lightbox-btn" id="foto-lightbox-zoom" title="Ampliar ou ajustar à tela">Ampliar</button>
+        <button type="button" class="prod-lightbox-fechar" id="foto-lightbox-fechar" title="Fechar (Esc)" aria-label="Fechar visualização">×</button>
+      </div>
+    </div>
+    <div class="prod-lightbox-palco" id="foto-lightbox-palco">
+      <button type="button" class="prod-lightbox-nav prod-lightbox-prev" id="foto-lightbox-prev" aria-label="Anexo anterior" hidden>‹</button>
+      <img id="foto-lightbox-img" alt="Foto ampliada da folha">
+      <div id="foto-lightbox-pdf-wrap" class="prod-lightbox-pdf-wrap" hidden></div>
+      <button type="button" class="prod-lightbox-nav prod-lightbox-next" id="foto-lightbox-next" aria-label="Próximo anexo" hidden>›</button>
+    </div>
+  </div>
+</main>
+<script src="sidebar.js?v=20261211-planilha"></script>
+<script src="menu.js?v=20261029-3"></script>
+<script src="auth.js?v=20261110-semfab"></script>
+<script src="efeitos.js?v=20261107-1"></script>
+<script src="ui.js?v=20261111-faturachat"></script>
+<script src="gerar-planilha.js?v=20261211-1"></script>
+</body>
+</html>
